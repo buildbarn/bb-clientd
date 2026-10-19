@@ -11,7 +11,8 @@ for short. The goal of bb\_clientd is twofold:
 
 Even though this project is developed as part of the Buildbarn project,
 and also reuses many of Buildbarn's components, bb\_clientd is expected
-to be compatible with other implementations of the Remote Execution API.
+to be compatible with other implementations of the Remote Execution API,
+provided they support RepMaxCDC.
 
 This document will explain how to set up bb\_clientd and demonstrate its
 features.
@@ -40,7 +41,8 @@ umount ~/bb_clientd; fusermount -u ~/bb_clientd
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 mkdir -p \
     "${XDG_CACHE_HOME}/bb_clientd/ac/persistent_state" \
-    "${XDG_CACHE_HOME}/bb_clientd/cas/persistent_state" \
+    "${XDG_CACHE_HOME}/bb_clientd/cs/persistent_state" \
+    "${XDG_CACHE_HOME}/bb_clientd/cms/persistent_state" \
     "${XDG_CACHE_HOME}/bb_clientd/outputs" \
     ~/bb_clientd
 OS="$(uname)" bazel run //cmd/bb_clientd "$(bazel info workspace)/configs/bb_clientd.jsonnet"

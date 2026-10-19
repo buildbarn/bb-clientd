@@ -13,7 +13,8 @@ if [ "$1" = "start" ]; then
   # Create directories that are used by bb_clientd.
   mkdir -p \
       "${XDG_CACHE_HOME}/bb_clientd/ac/persistent_state" \
-      "${XDG_CACHE_HOME}/bb_clientd/cas/persistent_state" \
+      "${XDG_CACHE_HOME}/bb_clientd/cs/persistent_state" \
+      "${XDG_CACHE_HOME}/bb_clientd/cms/persistent_state" \
       "${XDG_CACHE_HOME}/bb_clientd/outputs" \
       "${HOME}/bb_clientd"
 
