@@ -825,6 +825,6 @@ func (d *BazelOutputServiceDirectory) VirtualReadDir(ctx context.Context, firstC
 // VirtualApply can be used to apply any custom operations against the
 // directory object. For this directory type, no custom operations are
 // defined.
-func (BazelOutputServiceDirectory) VirtualApply(data any) bool {
+func (*BazelOutputServiceDirectory) VirtualApply(data any) bool {
 	return false
 }
