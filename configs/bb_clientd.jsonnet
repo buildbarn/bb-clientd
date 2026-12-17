@@ -91,15 +91,15 @@ local cacheDirectory = std.extVar('XDG_CACHE_HOME') + '/bb_clientd';
           maximumGetAttempts: 16,
           maximumPutAttempts: 64,
         },
-        oldBlocks: 1,
-        currentBlocks: 5,
+        oldBlocks: 8,
+        currentBlocks: 24,
         newBlocks: 1,
         blocksOnBlockDevice: {
           source: { file: {
             path: cacheDirectory + '/ac/blocks',
             sizeBytes: $.acBlocksSizeBytes,
           } },
-          spareBlocks: 1,
+          spareBlocks: 3,
         },
         persistent: {
           stateDirectoryPath: cacheDirectory + '/ac/persistent_state',
@@ -160,15 +160,15 @@ local cacheDirectory = std.extVar('XDG_CACHE_HOME') + '/bb_clientd';
             maximumGetAttempts: 16,
             maximumPutAttempts: 64,
           },
-          oldBlocks: 1,
-          currentBlocks: 5,
-          newBlocks: 1,
+          oldBlocks: 8,
+          currentBlocks: 24,
+          newBlocks: 3,
           blocksOnBlockDevice: {
             source: { file: {
               path: cacheDirectory + '/cas/blocks',
               sizeBytes: $.casBlocksSizeBytes,
             } },
-            spareBlocks: 1,
+            spareBlocks: 3,
             dataIntegrityValidationCache: {
               cacheSize: 100000,
               cacheDuration: '14400s',
