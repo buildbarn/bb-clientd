@@ -13,6 +13,8 @@ import (
 	re_vfs "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
 	bazeloutputservicerev2 "github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice/rev2"
+	"github.com/buildbarn/bb-storage/pkg/blobstore/chunk"
+	bb_cas "github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
@@ -31,8 +33,12 @@ func TestBazelOutputServiceDirectoryClean(t *testing.T) {
 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
-	bareContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
-	retryingContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
+	bareChunkStorage := mock.NewMockBlobAccess[*chunk.Chunk](ctrl)
+	bareChunkMappingStorage := mock.NewMockBlobAccess[chunk.Mapping](ctrl)
+	cdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
+	retryingChunkBytesReader := mock.NewMockReader[[]byte](ctrl)
+	retryingChunkMappingFetcher := mock.NewMockMappingFetcher(ctrl)
+	retryingCdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -42,8 +48,14 @@ func TestBazelOutputServiceDirectoryClean(t *testing.T) {
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
 		outputPathFactory,
-		bareContentAddressableStorage,
-		retryingContentAddressableStorage,
+		bareChunkStorage,
+		bareChunkMappingStorage,
+		cdcParametersFetcher,
+		bb_cas.ReadInfo{
+			ChunkBytesReader:     retryingChunkBytesReader,
+			ChunkMappingFetcher:  retryingChunkMappingFetcher,
+			CDCParametersFetcher: retryingCdcParametersFetcher,
+		},
 		directoryFetcher,
 		symlinkFactory,
 		/* maximumTreeSizeBytes = */ 10000,
@@ -136,8 +148,12 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
-	bareContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
-	retryingContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
+	bareChunkStorage := mock.NewMockBlobAccess[*chunk.Chunk](ctrl)
+	bareChunkMappingStorage := mock.NewMockBlobAccess[chunk.Mapping](ctrl)
+	cdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
+	retryingChunkBytesReader := mock.NewMockReader[[]byte](ctrl)
+	retryingChunkMappingFetcher := mock.NewMockMappingFetcher(ctrl)
+	retryingCdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -147,11 +163,17 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
 		outputPathFactory,
-		bareContentAddressableStorage,
-		retryingContentAddressableStorage,
+		bareChunkStorage,
+		bareChunkMappingStorage,
+		cdcParametersFetcher,
+		bb_cas.ReadInfo{
+			ChunkBytesReader:     retryingChunkBytesReader,
+			ChunkMappingFetcher:  retryingChunkMappingFetcher,
+			CDCParametersFetcher: retryingCdcParametersFetcher,
+		},
 		directoryFetcher,
 		symlinkFactory,
-		/* maximumMessageSizeBytes = */ 10000,
+		/* maximumTreeSizeBytes = */ 10000,
 	)
 
 	t.Run("InvalidOutputBaseID", func(t *testing.T) {
@@ -373,6 +395,10 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 			testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Failed to filter contents of the output path: Failed to remove file with different instance name or digest function with digest \"3-338db227a0de09b4309e928cdbb7d40a-42-some-other-cluster\": Disk on fire"), err)
 		})
 
+		instanceName, err := digest.NewInstanceName("my-cluster")
+		require.NoError(t, err)
+		params := &remoteexecution.RepMaxCdcParams{MinChunkSizeBytes: 64}
+
 		t.Run("FindMissingFailure", func(t *testing.T) {
 			// Successfully gathered digests of files stored
 			// in the output, but failed to check for their
@@ -390,7 +416,9 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 				require.True(t, childFilter(re_vfs.InitialChild{}.FromLeaf(child), remover.Call))
 				return nil
 			})
-			bareContentAddressableStorage.EXPECT().FindMissing(ctx, digests).
+			cdcParametersFetcher.EXPECT().FetchCDCParameters(ctx, instanceName).Return(params, nil)
+			bareChunkMappingStorage.EXPECT().FindMissing(gomock.Any(), digest.EmptySet).Return(digest.EmptySet, nil)
+			bareChunkStorage.EXPECT().FindMissing(gomock.Any(), digests).
 				Return(digest.EmptySet, status.Error(codes.Unavailable, "CAS unavailable"))
 
 			args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
@@ -427,7 +455,9 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 				require.True(t, childFilter(re_vfs.InitialChild{}.FromLeaf(child), remover.Call))
 				return nil
 			})
-			bareContentAddressableStorage.EXPECT().FindMissing(ctx, digests).Return(digests, nil)
+			cdcParametersFetcher.EXPECT().FetchCDCParameters(ctx, instanceName).Return(params, nil)
+			bareChunkMappingStorage.EXPECT().FindMissing(gomock.Any(), digest.EmptySet).Return(digest.EmptySet, nil)
+			bareChunkStorage.EXPECT().FindMissing(gomock.Any(), digests).Return(digests, nil)
 			remover.EXPECT().Call().Return(status.Error(codes.Internal, "Disk on fire"))
 
 			args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
@@ -518,7 +548,7 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 					Do(func(data any) {
 						p := data.(*re_vfs.ApplyGetContainingDigests)
 						p.ContainingDigests = digest.NewSetBuilder(2).
-							Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "23fef0c2a3414dd562ca70e4a4717609", 5)).
+							Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "23fef0c2a3414dd562ca70e4a4717609", 127)).
 							Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "a60ffc49592e5045a61a8c99f3c86b4f", 6)).
 							Build()
 					}).
@@ -533,7 +563,7 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 					Do(func(data any) {
 						p := data.(*re_vfs.ApplyGetContainingDigests)
 						p.ContainingDigests = digest.NewSetBuilder(2).
-							Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "2c0f843d40e00603f0d71e0d11a6e045", 7)).
+							Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "2c0f843d40e00603f0d71e0d11a6e045", 128)).
 							Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "6b9105a7125cb9f190a3e44ab5f22663", 8)).
 							Build()
 					}).
@@ -547,23 +577,21 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 			// removed immediately. The file and directory
 			// corresponding to the ones reported as missing
 			// should be removed afterwards.
-			bareContentAddressableStorage.EXPECT().FindMissing(
-				ctx,
-				digest.NewSetBuilder(6).
+			// A 127-byte file is still a single chunk, while a
+			// 128-byte file requires a mapping.
+			cdcParametersFetcher.EXPECT().FetchCDCParameters(ctx, instanceName).Return(params, nil)
+			bareChunkStorage.EXPECT().FindMissing(
+				gomock.Any(),
+				digest.NewSetBuilder(5).
 					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "a32ea15346cf1848ab49e0913ff07531", 3)).
 					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "9435918583fd2e37882751bbc51f4085", 4)).
-					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "23fef0c2a3414dd562ca70e4a4717609", 5)).
+					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "23fef0c2a3414dd562ca70e4a4717609", 127)).
 					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "a60ffc49592e5045a61a8c99f3c86b4f", 6)).
-					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "2c0f843d40e00603f0d71e0d11a6e045", 7)).
 					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "6b9105a7125cb9f190a3e44ab5f22663", 8)).
 					Build(),
-			).Return(
-				digest.NewSetBuilder(2).
-					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "9435918583fd2e37882751bbc51f4085", 4)).
-					Add(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "2c0f843d40e00603f0d71e0d11a6e045", 7)).
-					Build(),
-				nil,
-			)
+			).Return(digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "9435918583fd2e37882751bbc51f4085", 4).ToSingletonSet(), nil)
+			largeDigests := digest.MustNewDigest("my-cluster", remoteexecution.DigestFunction_MD5, "2c0f843d40e00603f0d71e0d11a6e045", 128).ToSingletonSet()
+			bareChunkMappingStorage.EXPECT().FindMissing(gomock.Any(), largeDigests).Return(largeDigests, nil)
 			remover4.EXPECT().Call()
 			remover7.EXPECT().Call()
 
@@ -591,8 +619,12 @@ func TestBazelOutputServiceDirectoryStageArtifacts(t *testing.T) {
 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
-	bareContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
-	retryingContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
+	bareChunkStorage := mock.NewMockBlobAccess[*chunk.Chunk](ctrl)
+	bareChunkMappingStorage := mock.NewMockBlobAccess[chunk.Mapping](ctrl)
+	cdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
+	retryingChunkBytesReader := mock.NewMockReader[[]byte](ctrl)
+	retryingChunkMappingFetcher := mock.NewMockMappingFetcher(ctrl)
+	retryingCdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -602,11 +634,17 @@ func TestBazelOutputServiceDirectoryStageArtifacts(t *testing.T) {
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
 		outputPathFactory,
-		bareContentAddressableStorage,
-		retryingContentAddressableStorage,
+		bareChunkStorage,
+		bareChunkMappingStorage,
+		cdcParametersFetcher,
+		bb_cas.ReadInfo{
+			ChunkBytesReader:     retryingChunkBytesReader,
+			ChunkMappingFetcher:  retryingChunkMappingFetcher,
+			CDCParametersFetcher: retryingCdcParametersFetcher,
+		},
 		directoryFetcher,
 		symlinkFactory,
-		/* maximumMessageSizeBytes = */ 10000,
+		/* maximumTreeSizeBytes = */ 10000,
 	)
 
 	t.Run("InvalidBuildID", func(t *testing.T) {
@@ -750,8 +788,12 @@ func TestBazelOutputServiceDirectoryBatchStat(t *testing.T) {
 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
-	bareContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
-	retryingContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
+	bareChunkStorage := mock.NewMockBlobAccess[*chunk.Chunk](ctrl)
+	bareChunkMappingStorage := mock.NewMockBlobAccess[chunk.Mapping](ctrl)
+	cdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
+	retryingChunkBytesReader := mock.NewMockReader[[]byte](ctrl)
+	retryingChunkMappingFetcher := mock.NewMockMappingFetcher(ctrl)
+	retryingCdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -761,11 +803,17 @@ func TestBazelOutputServiceDirectoryBatchStat(t *testing.T) {
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
 		outputPathFactory,
-		bareContentAddressableStorage,
-		retryingContentAddressableStorage,
+		bareChunkStorage,
+		bareChunkMappingStorage,
+		cdcParametersFetcher,
+		bb_cas.ReadInfo{
+			ChunkBytesReader:     retryingChunkBytesReader,
+			ChunkMappingFetcher:  retryingChunkMappingFetcher,
+			CDCParametersFetcher: retryingCdcParametersFetcher,
+		},
 		directoryFetcher,
 		symlinkFactory,
-		/* maximumMessageSizeBytes = */ 10000,
+		/* maximumTreeSizeBytes = */ 10000,
 	)
 
 	t.Run("InvalidBuildID", func(t *testing.T) {
@@ -1037,8 +1085,12 @@ func TestBazelOutputServiceDirectoryVirtualLookup(t *testing.T) {
 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
-	bareContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
-	retryingContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
+	bareChunkStorage := mock.NewMockBlobAccess[*chunk.Chunk](ctrl)
+	bareChunkMappingStorage := mock.NewMockBlobAccess[chunk.Mapping](ctrl)
+	cdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
+	retryingChunkBytesReader := mock.NewMockReader[[]byte](ctrl)
+	retryingChunkMappingFetcher := mock.NewMockMappingFetcher(ctrl)
+	retryingCdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -1048,11 +1100,17 @@ func TestBazelOutputServiceDirectoryVirtualLookup(t *testing.T) {
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
 		outputPathFactory,
-		bareContentAddressableStorage,
-		retryingContentAddressableStorage,
+		bareChunkStorage,
+		bareChunkMappingStorage,
+		cdcParametersFetcher,
+		bb_cas.ReadInfo{
+			ChunkBytesReader:     retryingChunkBytesReader,
+			ChunkMappingFetcher:  retryingChunkMappingFetcher,
+			CDCParametersFetcher: retryingCdcParametersFetcher,
+		},
 		directoryFetcher,
 		symlinkFactory,
-		/* maximumMessageSizeBytes = */ 10000,
+		/* maximumTreeSizeBytes = */ 10000,
 	)
 
 	// No output paths exist, so VirtualLookup() should always fail.
@@ -1127,8 +1185,12 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
-	bareContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
-	retryingContentAddressableStorage := mock.NewMockBlobAccess(ctrl)
+	bareChunkStorage := mock.NewMockBlobAccess[*chunk.Chunk](ctrl)
+	bareChunkMappingStorage := mock.NewMockBlobAccess[chunk.Mapping](ctrl)
+	cdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
+	retryingChunkBytesReader := mock.NewMockReader[[]byte](ctrl)
+	retryingChunkMappingFetcher := mock.NewMockMappingFetcher(ctrl)
+	retryingCdcParametersFetcher := mock.NewMockCDCParametersFetcher(ctrl)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -1138,11 +1200,17 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
 		outputPathFactory,
-		bareContentAddressableStorage,
-		retryingContentAddressableStorage,
+		bareChunkStorage,
+		bareChunkMappingStorage,
+		cdcParametersFetcher,
+		bb_cas.ReadInfo{
+			ChunkBytesReader:     retryingChunkBytesReader,
+			ChunkMappingFetcher:  retryingChunkMappingFetcher,
+			CDCParametersFetcher: retryingCdcParametersFetcher,
+		},
 		directoryFetcher,
 		symlinkFactory,
-		/* maximumMessageSizeBytes = */ 10000,
+		/* maximumTreeSizeBytes = */ 10000,
 	)
 
 	t.Run("InitialState", func(t *testing.T) {
@@ -1333,8 +1401,14 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 				d := cd_vfs.NewBazelOutputServiceDirectory(
 					handleAllocator,
 					outputPathFactory,
-					mock.NewMockBlobAccess(ctrl),
-					mock.NewMockBlobAccess(ctrl),
+					mock.NewMockBlobAccess[*chunk.Chunk](ctrl),
+					mock.NewMockBlobAccess[chunk.Mapping](ctrl),
+					mock.NewMockCDCParametersFetcher(ctrl),
+					bb_cas.ReadInfo{
+						ChunkBytesReader:     mock.NewMockReader[[]byte](ctrl),
+						ChunkMappingFetcher:  mock.NewMockMappingFetcher(ctrl),
+						CDCParametersFetcher: mock.NewMockCDCParametersFetcher(ctrl),
+					},
 					mock.NewMockDirectoryFetcher(ctrl),
 					mock.NewMockSymlinkFactory(ctrl),
 					10000,
