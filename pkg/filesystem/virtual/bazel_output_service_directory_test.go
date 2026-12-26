@@ -291,6 +291,7 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 				child.EXPECT().VirtualApply(gomock.Any()).
 					Do(func(data any) {
 						p := data.(*re_vfs.ApplyGetContainingDigests)
+						require.NotNil(t, p.Context)
 						p.Err = status.Error(codes.Unavailable, "Tree \"4fb75adebd02251c9663125582e51102\": CAS unavailable")
 					}).
 					Return(true)
