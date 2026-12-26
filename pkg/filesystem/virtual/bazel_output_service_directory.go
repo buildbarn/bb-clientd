@@ -221,7 +221,7 @@ func (d *BazelOutputServiceDirectory) filterMissingChildren(ctx context.Context,
 	if err := rootDirectory.FilterChildren(func(node virtual.InitialChild, removeFunc virtual.ChildRemover) bool {
 		// Obtain the transitive closure of digests on which
 		// this file or directory depends.
-		var p virtual.ApplyGetContainingDigests
+		p := virtual.ApplyGetContainingDigests{Context: ctx}
 		if !node.GetNode().VirtualApply(&p) {
 			// This node type does not depend on any digests, e.g. a file in the
 			// file pool.
