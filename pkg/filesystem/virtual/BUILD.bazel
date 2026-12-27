@@ -63,6 +63,7 @@ go_test(
         ":virtual",
         "//internal/mock",
         "@bazel_remote_apis//build/bazel/remote/execution/v2:remote_execution_go_proto",
+        "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/pool",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/virtual",
         "@com_github_buildbarn_bb_remote_execution//pkg/proto/bazeloutputservice",
         "@com_github_buildbarn_bb_remote_execution//pkg/proto/bazeloutputservice/rev2",

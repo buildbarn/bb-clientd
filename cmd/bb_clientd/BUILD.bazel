@@ -20,6 +20,7 @@ go_library(
         "@com_github_buildbarn_bb_remote_execution//pkg/proto/bazeloutputservice",
         "@com_github_buildbarn_bb_storage//pkg/blobstore/configuration",
         "@com_github_buildbarn_bb_storage//pkg/blobstore/grpcservers",
+        "@com_github_buildbarn_bb_storage//pkg/blockdevice",
         "@com_github_buildbarn_bb_storage//pkg/builder",
         "@com_github_buildbarn_bb_storage//pkg/capabilities",
         "@com_github_buildbarn_bb_storage//pkg/clock",

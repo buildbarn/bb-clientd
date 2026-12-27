@@ -12,22 +12,26 @@ import (
 )
 
 type inMemoryOutputPathFactory struct {
-	filePool              pool.FilePool
-	symlinkFactory        virtual.SymlinkFactory
-	handleAllocator       virtual.StatefulHandleAllocator
-	initialContentsSorter virtual.Sorter
-	clock                 clock.Clock
+	filePool                pool.FilePool
+	namedAttributesFilePool pool.FilePool
+	symlinkFactory          virtual.SymlinkFactory
+	handleAllocator         virtual.StatefulHandleAllocator
+	initialContentsSorter   virtual.Sorter
+	clock                   clock.Clock
 }
 
 // NewInMemoryOutputPathFactory creates an OutputPathFactory that simply
-// creates output paths that store all of their data in memory.
-func NewInMemoryOutputPathFactory(filePool pool.FilePool, symlinkFactory virtual.SymlinkFactory, handleAllocator virtual.StatefulHandleAllocator, initialContentsSorter virtual.Sorter, clock clock.Clock) OutputPathFactory {
+// creates output paths that store all of their data in memory. The
+// contents of files and named attributes are stored in the provided file
+// pools.
+func NewInMemoryOutputPathFactory(filePool, namedAttributesFilePool pool.FilePool, symlinkFactory virtual.SymlinkFactory, handleAllocator virtual.StatefulHandleAllocator, initialContentsSorter virtual.Sorter, clock clock.Clock) OutputPathFactory {
 	return &inMemoryOutputPathFactory{
-		filePool:              filePool,
-		symlinkFactory:        symlinkFactory,
-		handleAllocator:       handleAllocator,
-		initialContentsSorter: initialContentsSorter,
-		clock:                 clock,
+		filePool:                filePool,
+		namedAttributesFilePool: namedAttributesFilePool,
+		symlinkFactory:          symlinkFactory,
+		handleAllocator:         handleAllocator,
+		initialContentsSorter:   initialContentsSorter,
+		clock:                   clock,
 	}
 }
 
@@ -36,7 +40,7 @@ func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Compon
 	namedAttributesFactory := virtual.NewInMemoryNamedAttributesFactory(
 		virtual.NewHandleAllocatingFileAllocator(
 			virtual.NewPoolBackedFileAllocator(
-				opf.filePool,
+				opf.namedAttributesFilePool,
 				errorLogger,
 				defaultAttributesSetter,
 				virtual.InNamedAttributeDirectoryNamedAttributesFactory,

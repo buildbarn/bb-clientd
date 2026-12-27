@@ -12,6 +12,7 @@ local cacheDirectory = std.extVar('XDG_CACHE_HOME') + '/bb_clientd';
   // Options that users can override.
   casBlocksSizeBytes:: 100 * 1024 * 1024 * 1024,
   filePoolSizeBytes:: 100 * 1024 * 1024 * 1024,
+  namedAttributesSizeBytes:: 1024 * 1024 * 1024,
 
   // The key location map entries are 66 bytes and calculate with 50% fill ratio.
   averageCasBlobSizeBytes:: 5 * 1024,
@@ -235,6 +236,15 @@ local cacheDirectory = std.extVar('XDG_CACHE_HOME') + '/bb_clientd';
     path: cacheDirectory + '/filepool',
     sizeBytes: $.filePoolSizeBytes,
   } } },
+
+  // Backing store for extended attributes of files and directories
+  // created in the virtual file system. These are stored separately
+  // from the file pool, as macOS attaches a tiny extended attribute to
+  // every file and directory it creates.
+  namedAttributesBlockDevice: { file: {
+    path: cacheDirectory + '/named_attributes',
+    sizeBytes: $.namedAttributesSizeBytes,
+  } },
 
   // The location where contents of the "outputs" are stored, so that
   // they may be restored after restarts of bb_clientd. Because data is

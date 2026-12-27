@@ -7,6 +7,7 @@ import "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/cas/cas
 import "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/filesystem.proto";
 import "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/virtual/virtual.proto";
 import "github.com/buildbarn/bb-storage/pkg/proto/configuration/blobstore/blobstore.proto";
+import "github.com/buildbarn/bb-storage/pkg/proto/configuration/blockdevice/blockdevice.proto";
 import "github.com/buildbarn/bb-storage/pkg/proto/configuration/builder/builder.proto";
 import "github.com/buildbarn/bb-storage/pkg/proto/configuration/global/global.proto";
 import "github.com/buildbarn/bb-storage/pkg/proto/configuration/grpc/grpc.proto";
@@ -75,6 +76,19 @@ message ApplicationConfiguration {
   // and "scratch" directories. Files that are hardlinked from the "cas"
   // directory don't take up any space in the file pool.
   buildbarn.configuration.filesystem.FilePoolConfiguration file_pool = 7;
+
+  // When set, store extended attributes of files and directories in the
+  // "outputs" and "scratch" directories on a separate block device,
+  // using small sectors. Otherwise, they are stored in the file pool.
+  //
+  // macOS attaches a "com.apple.provenance" extended attribute of just
+  // 11 bytes to every file and directory it creates. In the file pool
+  // each of these uses a full sector, which is at least as large as a
+  // page of memory.
+  //
+  // Once full, attempts to create extended attributes will fail.
+  buildbarn.configuration.blockdevice.Configuration
+      named_attributes_block_device = 13;
 
   // When set, persist the contents of the outputs/${output_base}/
   // directories to disk after every build. Enabling this option is
