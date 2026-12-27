@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -101,12 +102,26 @@ func main() {
 			)
 		}
 
+		// Directories may be changed through the Bazel Output
+		// Service. When using FUSE we can invalidate them
+		// explicitly. NFSv4 does not allow this, so by default
+		// directories may not be cached. On macOS we can force
+		// the kernel to refresh directories, which makes it safe
+		// to cache them. Still keep the duration short, as longer
+		// durations don't improve performance much.
+		childDirectoriesAttributeCaching := virtual_configuration.NoAttributeCaching
+		kernelCacheRefresher := cd_vfs.NewNoopKernelCacheRefresher()
+		if configuration.Mount.GetNfsv4().GetDarwin() != nil {
+			childDirectoriesAttributeCaching = virtual_configuration.ShortAttributeCaching
+			kernelCacheRefresher = cd_vfs.NewMacOSNFSv4KernelCacheRefresher(filepath.Join(configuration.Mount.MountPath, "outputs"), util.DefaultErrorLogger)
+		}
+
 		// Create the virtual file system.
 		mount, rootHandleAllocator, err := virtual_configuration.NewMountFromConfiguration(
 			configuration.Mount,
 			"bb_clientd",
 			/* rootDirectory = */ virtual_configuration.LongAttributeCaching,
-			/* childDirectories = */ virtual_configuration.NoAttributeCaching,
+			/* childDirectories = */ childDirectoriesAttributeCaching,
 			/* leaves = */ virtual_configuration.LongAttributeCaching,
 			/* caseSensitive = */ true,
 		)
@@ -291,6 +306,7 @@ func main() {
 			directoryFetcher,
 			symlinkFactory,
 			configuration.MaximumTreeSizeBytes,
+			kernelCacheRefresher,
 		)
 
 		// Construct the top-level directory of the virtual file system
