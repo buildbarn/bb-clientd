@@ -19,6 +19,11 @@ type OutputPath interface {
 	// Implementations of OutputPath may use this method to persist
 	// state.
 	FinalizeBuild(ctx context.Context, digestFunction digest.Function)
+
+	// GetChangeTracker returns the OutputPathChangeTracker that
+	// follows the changes made to the output path, or nil if changes
+	// are not tracked.
+	GetChangeTracker() *OutputPathChangeTracker
 }
 
 // OutputPathFactory is an interface that is invoked by

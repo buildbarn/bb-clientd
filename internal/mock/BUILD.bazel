@@ -52,6 +52,7 @@ gomock(
     out = "filesystem.go",
     interfaces = [
         "Directory",
+        "FileReadWriter",
         "FileReader",
         "FileWriter",
     ],
