@@ -36,7 +36,7 @@ func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Compon
 	namedAttributesFactory := virtual.NewInMemoryNamedAttributesFactory(
 		virtual.NewHandleAllocatingFileAllocator(
 			virtual.NewPoolBackedFileAllocator(
-				opf.filePool,
+				pool.InMemoryFilePool,
 				errorLogger,
 				defaultAttributesSetter,
 				virtual.InNamedAttributeDirectoryNamedAttributesFactory,

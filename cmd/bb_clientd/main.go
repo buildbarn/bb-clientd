@@ -387,7 +387,7 @@ func main() {
 		namedAttributesFactory := re_vfs.NewInMemoryNamedAttributesFactory(
 			re_vfs.NewHandleAllocatingFileAllocator(
 				re_vfs.NewPoolBackedFileAllocator(
-					filePool,
+					pool.InMemoryFilePool,
 					util.DefaultErrorLogger,
 					defaultAttributesSetter,
 					re_vfs.InNamedAttributeDirectoryNamedAttributesFactory,
