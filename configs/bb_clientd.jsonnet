@@ -240,7 +240,7 @@ local cacheDirectory = std.extVar('XDG_CACHE_HOME') + '/bb_clientd';
   // Backing store for extended attributes of files and directories
   // created in the virtual file system. These are stored separately
   // from the file pool, as macOS attaches a tiny extended attribute to
-  // every file and directory it creates.
+  // files and directories created by third-party software.
   namedAttributesBlockDevice: { file: {
     path: cacheDirectory + '/named_attributes',
     sizeBytes: $.namedAttributesSizeBytes,

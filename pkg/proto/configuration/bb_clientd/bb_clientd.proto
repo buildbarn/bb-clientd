@@ -82,9 +82,9 @@ message ApplicationConfiguration {
   // using small sectors. Otherwise, they are stored in the file pool.
   //
   // macOS attaches a "com.apple.provenance" extended attribute of just
-  // 11 bytes to every file and directory it creates. In the file pool
-  // each of these uses a full sector, which is at least as large as a
-  // page of memory.
+  // 11 bytes to files and directories created by third-party software.
+  // In the file pool each of these uses a full sector, which is at least
+  // as large as a page of memory.
   //
   // Once full, attempts to create extended attributes will fail.
   buildbarn.configuration.blockdevice.Configuration
