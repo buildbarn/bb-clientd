@@ -1,5 +1,5 @@
 load("@com_github_buildbarn_bb_storage//tools:container.bzl", "container_push_official", "multiarch_go_image")
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "bb_clientd_lib",
@@ -18,10 +18,12 @@ go_library(
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/virtual",
         "@com_github_buildbarn_bb_remote_execution//pkg/filesystem/virtual/configuration",
         "@com_github_buildbarn_bb_remote_execution//pkg/proto/bazeloutputservice",
+        "@com_github_buildbarn_bb_storage//pkg/auth",
         "@com_github_buildbarn_bb_storage//pkg/blobstore/configuration",
         "@com_github_buildbarn_bb_storage//pkg/blobstore/grpcservers",
         "@com_github_buildbarn_bb_storage//pkg/builder",
         "@com_github_buildbarn_bb_storage//pkg/capabilities",
+        "@com_github_buildbarn_bb_storage//pkg/cas",
         "@com_github_buildbarn_bb_storage//pkg/clock",
         "@com_github_buildbarn_bb_storage//pkg/digest",
         "@com_github_buildbarn_bb_storage//pkg/filesystem",
@@ -36,6 +38,7 @@ go_library(
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//proto",
         "@org_golang_x_sync//semaphore",
     ],
 )
@@ -44,6 +47,38 @@ go_binary(
     name = "bb_clientd",
     embed = [":bb_clientd_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "bb_clientd_test",
+    srcs = ["main_test.go"],
+    data = [
+        "testdata/local.jsonnet",
+        "//:configs/bb_clientd.jsonnet",
+    ],  # keep
+    embed = [":bb_clientd_lib"],
+    # The example configuration uses POSIX paths and memory-mapped cache files.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "//pkg/proto/configuration/bb_clientd",
+        "@bazel_remote_apis//build/bazel/remote/execution/v2:remote_execution_go_proto",
+        "@com_github_buildbarn_bb_storage//pkg/auth",
+        "@com_github_buildbarn_bb_storage//pkg/blobstore/chunk",
+        "@com_github_buildbarn_bb_storage//pkg/blobstore/configuration",
+        "@com_github_buildbarn_bb_storage//pkg/capabilities",
+        "@com_github_buildbarn_bb_storage//pkg/cas",
+        "@com_github_buildbarn_bb_storage//pkg/digest",
+        "@com_github_buildbarn_bb_storage//pkg/grpc",
+        "@com_github_buildbarn_bb_storage//pkg/program",
+        "@com_github_buildbarn_bb_storage//pkg/testutil",
+        "@com_github_buildbarn_bb_storage//pkg/util",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
 )
 
 multiarch_go_image(

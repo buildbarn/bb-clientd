@@ -16,6 +16,11 @@ gazelle(
     name = "gazelle",
 )
 
+exports_files(
+    ["configs/bb_clientd.jsonnet"],
+    visibility = ["//cmd/bb_clientd:__pkg__"],
+)
+
 pkg_tar(
     name = "bb_clientd_deb_data",
     extension = "tar.gz",

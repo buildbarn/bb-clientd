@@ -19,10 +19,12 @@ import (
 	re_vfs "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	virtual_configuration "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual/configuration"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
+	"github.com/buildbarn/bb-storage/pkg/auth"
 	blobstore_configuration "github.com/buildbarn/bb-storage/pkg/blobstore/configuration"
 	"github.com/buildbarn/bb-storage/pkg/blobstore/grpcservers"
 	"github.com/buildbarn/bb-storage/pkg/builder"
 	"github.com/buildbarn/bb-storage/pkg/capabilities"
+	bb_cas "github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
@@ -39,7 +41,48 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
+
+type casCapabilitiesProvider struct {
+	capabilities.Provider
+}
+
+func (p casCapabilitiesProvider) GetCapabilities(ctx context.Context, instanceName digest.InstanceName) (*remoteexecution.ServerCapabilities, error) {
+	caps, err := p.Provider.GetCapabilities(ctx, instanceName)
+	if err != nil {
+		return nil, err
+	}
+	// Even ordinary CAS operations such as FindMissingBlobs() require
+	// chunking parameters. We can't offer a non-CDC cache instead.
+	if caps.GetCacheCapabilities().GetRepMaxCdcParams() == nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "Chunk Storage for instance %#v does not provide RepMaxCDC parameters", instanceName.String())
+	}
+
+	// The gRPC chunk store forwards the parameters, but leaves it
+	// to the frontend to advertise the RPCs it implements. Only do
+	// so for instances where the caller has access to the CAS.
+	caps = proto.CloneOf(caps)
+	caps.CacheCapabilities.SplitBlobSupport = true
+	caps.CacheCapabilities.SpliceBlobSupport = true
+	return caps, nil
+}
+
+func newCASServer(casInfo blobstore_configuration.ContentAddressableStorageInfo, readerPutter bb_cas.ReaderPutter, maximumMessageSizeBytes int64) remoteexecution.ContentAddressableStorageServer {
+	// As with ByteStream, access to remote data is authorized by
+	// the upstream cluster using the forwarded credentials.
+	allow := auth.NewStaticAuthorizer(func(digest.InstanceName) bool { return true })
+	return grpcservers.NewContentAddressableStorageServer(
+		casInfo.ChunkStorage,
+		casInfo.ChunkMappingStorage,
+		casInfo.CDCParametersFetcher,
+		readerPutter,
+		allow,
+		allow,
+		maximumMessageSizeBytes,
+		/* maximumChunkCount = */ 100000,
+	)
+}
 
 func main() {
 	program.RunMain(func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
@@ -55,18 +98,20 @@ func main() {
 			return util.StatusWrap(err, "Failed to apply global configuration options")
 		}
 
-		// Storage access.
+		// ZSTD encoder/decoder pool for the ByteStream server.
 		zstdPool := zstd.NewPoolFromConfiguration(configuration.ZstdPool)
-		bareContentAddressableStorage, actionCache, err := blobstore_configuration.NewCASAndACBlobAccessFromConfiguration(
+
+		// Storage access.
+		casInfo, actionCache, err := blobstore_configuration.NewCASAndACFromConfiguration(
 			dependenciesGroup,
 			configuration.Blobstore,
 			grpcClientFactory,
 			int(configuration.MaximumMessageSizeBytes),
-			zstdPool,
 		)
 		if err != nil {
 			return err
 		}
+		readerPutter := bb_cas.NewReaderPutter(casInfo.ChunkStorage, casInfo.ChunkMappingStorage)
 
 		// Create a demultiplexing build queue that forwards traffic to
 		// one or more schedulers specified in the configuration file.
@@ -81,17 +126,35 @@ func main() {
 			return util.StatusWrap(err, "Failed to create file pool")
 		}
 
-		// Separate BlobAccess that does retries in case of read errors.
-		// This is necessary, because it isn't always possible to
-		// directly propagate I/O errors returned by the virtual file
-		// system to clients.
-		retryingContentAddressableStorage := bareContentAddressableStorage
+		// Separate decorators that do retries in case of read
+		// errors. This is necessary, because it isn't always
+		// possible to directly propagate I/O errors returned by the
+		// virtual file system to clients.
+		readInfo := casInfo.ReadInfo
 		if maximumDelay := configuration.MaximumFileSystemRetryDelay; maximumDelay != nil {
 			if err := maximumDelay.CheckValid(); err != nil {
 				return util.StatusWrap(err, "Invalid maximum file system retry delay")
 			}
-			retryingContentAddressableStorage = cd_blobstore.NewErrorRetryingBlobAccess(
-				bareContentAddressableStorage,
+			readInfo.ChunkBytesReader = cd_blobstore.NewErrorRetryingReader(
+				casInfo.ChunkBytesReader,
+				clock.SystemClock,
+				random.FastThreadSafeGenerator,
+				util.DefaultErrorLogger,
+				time.Second,
+				30*time.Second,
+				maximumDelay.AsDuration(),
+			)
+			readInfo.ChunkMappingFetcher = cd_blobstore.NewErrorRetryingMappingFetcher(
+				casInfo.ChunkMappingFetcher,
+				clock.SystemClock,
+				random.FastThreadSafeGenerator,
+				util.DefaultErrorLogger,
+				time.Second,
+				30*time.Second,
+				maximumDelay.AsDuration(),
+			)
+			readInfo.CDCParametersFetcher = cd_blobstore.NewErrorRetryingCDCParametersFetcher(
+				casInfo.CDCParametersFetcher,
 				clock.SystemClock,
 				random.FastThreadSafeGenerator,
 				util.DefaultErrorLogger,
@@ -122,10 +185,14 @@ func main() {
 		// directory hierarchy, especially through "outputs/*".
 		directoryFetcher, err := re_cas.NewCachingDirectoryFetcherFromConfiguration(
 			configuration.DirectoryCache,
-			re_cas.NewBlobAccessDirectoryFetcher(
-				retryingContentAddressableStorage,
-				int(configuration.MaximumMessageSizeBytes),
-				configuration.MaximumTreeSizeBytes,
+			re_cas.NewCASDirectoryFetcher(
+				bb_cas.NewMessageReader[remoteexecution.Directory](
+					readInfo,
+					int(configuration.MaximumMessageSizeBytes),
+				),
+				bb_cas.NewStorageBackedStreamReader(readInfo),
+				/* maximumDirectorySizeBytes = */ configuration.MaximumMessageSizeBytes,
+				/* maximumTreeSizeBytes = */ configuration.MaximumTreeSizeBytes,
 			),
 		)
 		if err != nil {
@@ -134,7 +201,7 @@ func main() {
 		casFileFactory := re_vfs.NewResolvableHandleAllocatingCASFileFactory(
 			re_vfs.NewBlobAccessCASFileFactory(
 				context.Background(),
-				retryingContentAddressableStorage,
+				readInfo,
 				util.DefaultErrorLogger,
 			),
 			rootHandleAllocator.New(),
@@ -158,10 +225,12 @@ func main() {
 		// that give access to arbitrary files, directories and trees.
 		blobsDirectoryHandleAllocator := rootHandleAllocator.New().AsStatelessAllocator()
 		commandFileFactory := cd_vfs.NewHandleAllocatingCommandFileFactory(
-			cd_vfs.NewBlobAccessCommandFileFactory(
+			cd_vfs.NewMessageReaderCommandFileFactory(
 				context.Background(),
-				retryingContentAddressableStorage,
-				int(configuration.MaximumMessageSizeBytes),
+				bb_cas.NewMessageReader[remoteexecution.Command](
+					readInfo,
+					int(configuration.MaximumMessageSizeBytes),
+				),
 				util.DefaultErrorLogger,
 			),
 			rootHandleAllocator.New(),
@@ -250,11 +319,21 @@ func main() {
 			// PersistentOutputPathFactory, as it also ensures that
 			// local files have a digest.
 			if concurrency := persistencyConfiguration.LocalFileUploadConcurrency; concurrency > 0 {
+				uploadConcurrency := semaphore.NewWeighted(concurrency)
 				outputPathFactory = cd_vfs.NewLocalFileUploadingOutputPathFactory(
 					outputPathFactory,
-					bareContentAddressableStorage,
+					func() (re_cas.BlobUploader, func(context.Context) error) {
+						return re_cas.NewBatchingBlobUploader(
+							casInfo.ChunkStorage,
+							casInfo.ChunkMappingStorage,
+							casInfo.CDCParametersFetcher,
+							casInfo.DigestKeyFormat,
+							/* batchSize = */ 100,
+							uploadConcurrency,
+							readerPutter,
+						)
+					},
 					util.DefaultErrorLogger,
-					semaphore.NewWeighted(concurrency),
 				)
 			}
 
@@ -286,8 +365,10 @@ func main() {
 		outputsDirectory := cd_vfs.NewBazelOutputServiceDirectory(
 			rootHandleAllocator,
 			outputPathFactory,
-			bareContentAddressableStorage,
-			retryingContentAddressableStorage,
+			casInfo.ChunkStorage,
+			casInfo.ChunkMappingStorage,
+			casInfo.CDCParametersFetcher,
+			readInfo,
 			directoryFetcher,
 			symlinkFactory,
 			configuration.MaximumTreeSizeBytes,
@@ -361,37 +442,33 @@ func main() {
 			func(s grpc.ServiceRegistrar) {
 				remoteexecution.RegisterActionCacheServer(
 					s,
-					grpcservers.NewActionCacheServer(
-						actionCache,
-						int(configuration.MaximumMessageSizeBytes),
-					),
+					grpcservers.NewActionCacheServer(actionCache),
 				)
 				remoteexecution.RegisterContentAddressableStorageServer(
 					s,
-					grpcservers.NewContentAddressableStorageServer(
-						bareContentAddressableStorage,
-						configuration.MaximumMessageSizeBytes,
-					),
+					newCASServer(casInfo, readerPutter, configuration.MaximumMessageSizeBytes),
 				)
 				bytestream.RegisterByteStreamServer(
 					s,
 					grpcservers.NewByteStreamServer(
-						bareContentAddressableStorage,
-						/* readChunkSizeBytes = */ 1<<16,
+						casInfo.ChunkStorage,
+						casInfo.ChunkMappingStorage,
+						casInfo.CDCParametersFetcher,
 						zstdPool,
+						readerPutter,
 					),
 				)
 				remoteexecution.RegisterCapabilitiesServer(
 					s,
 					capabilities.NewServer(
 						capabilities.NewMergingProvider([]capabilities.Provider{
-							bareContentAddressableStorage,
+							casCapabilitiesProvider{casInfo.ChunkStorage},
 							actionCache,
 							buildQueue,
 							capabilities.NewStaticProvider(&remoteexecution.ServerCapabilities{
 								DeprecatedApiVersion: &semver.SemVer{Major: 2, Minor: 0},
 								LowApiVersion:        &semver.SemVer{Major: 2, Minor: 0},
-								HighApiVersion:       &semver.SemVer{Major: 2, Minor: 11},
+								HighApiVersion:       &semver.SemVer{Major: 2, Minor: 12},
 							}),
 						}),
 					),

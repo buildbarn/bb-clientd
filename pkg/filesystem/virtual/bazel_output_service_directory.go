@@ -11,6 +11,9 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
 	bazeloutputservicerev2 "github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice/rev2"
 	"github.com/buildbarn/bb-storage/pkg/blobstore"
+	"github.com/buildbarn/bb-storage/pkg/blobstore/chunk"
+	"github.com/buildbarn/bb-storage/pkg/capabilities"
+	bb_cas "github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
@@ -65,14 +68,16 @@ type outputPathState struct {
 type BazelOutputServiceDirectory struct {
 	virtual.ReadOnlyDirectory
 
-	handleAllocator                   virtual.StatefulHandleAllocator
-	handle                            virtual.StatefulDirectoryHandle
-	outputPathFactory                 OutputPathFactory
-	bareContentAddressableStorage     blobstore.BlobAccess
-	retryingContentAddressableStorage blobstore.BlobAccess
-	directoryFetcher                  re_cas.DirectoryFetcher
-	symlinkFactory                    virtual.SymlinkFactory
-	maximumTreeSizeBytes              int64
+	handleAllocator         virtual.StatefulHandleAllocator
+	handle                  virtual.StatefulDirectoryHandle
+	outputPathFactory       OutputPathFactory
+	bareChunkStorage        blobstore.BlobAccess[*chunk.Chunk]
+	bareChunkMappingStorage blobstore.BlobAccess[chunk.Mapping]
+	cdcParametersFetcher    capabilities.CDCParametersFetcher
+	readInfo                bb_cas.ReadInfo
+	directoryFetcher        re_cas.DirectoryFetcher
+	symlinkFactory          virtual.SymlinkFactory
+	maximumTreeSizeBytes    int64
 
 	lock          sync.Mutex
 	changeID      uint64
@@ -91,15 +96,27 @@ var (
 
 // NewBazelOutputServiceDirectory creates a new instance of
 // BazelOutputServiceDirectory.
-func NewBazelOutputServiceDirectory(handleAllocator virtual.StatefulHandleAllocator, outputPathFactory OutputPathFactory, bareContentAddressableStorage, retryingContentAddressableStorage blobstore.BlobAccess, directoryFetcher re_cas.DirectoryFetcher, symlinkFactory virtual.SymlinkFactory, maximumTreeSizeBytes int64) *BazelOutputServiceDirectory {
+func NewBazelOutputServiceDirectory(
+	handleAllocator virtual.StatefulHandleAllocator,
+	outputPathFactory OutputPathFactory,
+	bareChunkStorage blobstore.BlobAccess[*chunk.Chunk],
+	bareChunkMappingStorage blobstore.BlobAccess[chunk.Mapping],
+	cdcParametersFetcher capabilities.CDCParametersFetcher,
+	readInfo bb_cas.ReadInfo,
+	directoryFetcher re_cas.DirectoryFetcher,
+	symlinkFactory virtual.SymlinkFactory,
+	maximumTreeSizeBytes int64,
+) *BazelOutputServiceDirectory {
 	d := &BazelOutputServiceDirectory{
-		handleAllocator:                   handleAllocator,
-		outputPathFactory:                 outputPathFactory,
-		bareContentAddressableStorage:     bareContentAddressableStorage,
-		retryingContentAddressableStorage: retryingContentAddressableStorage,
-		directoryFetcher:                  directoryFetcher,
-		symlinkFactory:                    symlinkFactory,
-		maximumTreeSizeBytes:              maximumTreeSizeBytes,
+		handleAllocator:         handleAllocator,
+		outputPathFactory:       outputPathFactory,
+		bareChunkStorage:        bareChunkStorage,
+		bareChunkMappingStorage: bareChunkMappingStorage,
+		cdcParametersFetcher:    cdcParametersFetcher,
+		readInfo:                readInfo,
+		directoryFetcher:        directoryFetcher,
+		symlinkFactory:          symlinkFactory,
+		maximumTreeSizeBytes:    maximumTreeSizeBytes,
 
 		outputBaseIDs: map[path.Component]*outputPathState{},
 		buildIDs:      map[string]*outputPathState{},
@@ -192,12 +209,16 @@ func (d *BazelOutputServiceDirectory) Clean(ctx context.Context, request *bazelo
 // findMissingAndRemove is called during StartBuild() to remove a single
 // batch of files from the output path that are no longer present in the
 // Content Addressable Storage.
-func (d *BazelOutputServiceDirectory) findMissingAndRemove(ctx context.Context, queue map[digest.Digest][]func() error) error {
+func (d *BazelOutputServiceDirectory) findMissingAndRemove(ctx context.Context, instanceName digest.InstanceName, queue map[digest.Digest][]func() error) error {
 	set := digest.NewSetBuilder(len(queue))
 	for digest := range queue {
 		set.Add(digest)
 	}
-	missing, err := d.bareContentAddressableStorage.FindMissing(ctx, set.Build())
+	params, err := d.cdcParametersFetcher.FetchCDCParameters(ctx, instanceName)
+	if err != nil {
+		return util.StatusWrap(err, "Failed to fetch CDC parameters")
+	}
+	missing, err := bb_cas.FindMissing(ctx, d.bareChunkStorage, d.bareChunkMappingStorage, params, set.Build())
 	if err != nil {
 		return util.StatusWrap(err, "Failed to find missing blobs")
 	}
@@ -261,7 +282,7 @@ func (d *BazelOutputServiceDirectory) filterMissingChildren(ctx context.Context,
 		for _, blobDigest := range p.ContainingDigests.Items() {
 			if len(queue) >= blobstore.RecommendedFindMissingDigestsCount {
 				// Maximum number of digests reached.
-				savedErr = d.findMissingAndRemove(ctx, queue)
+				savedErr = d.findMissingAndRemove(ctx, digestFunction.GetInstanceName(), queue)
 				if savedErr != nil {
 					return false
 				}
@@ -279,7 +300,7 @@ func (d *BazelOutputServiceDirectory) filterMissingChildren(ctx context.Context,
 
 	// Process the final batch of files.
 	if len(queue) > 0 {
-		return d.findMissingAndRemove(ctx, queue)
+		return d.findMissingAndRemove(ctx, digestFunction.GetInstanceName(), queue)
 	}
 	return nil
 }
@@ -362,7 +383,7 @@ func (d *BazelOutputServiceDirectory) StartBuild(ctx context.Context, request *b
 			casFileFactory := virtual.NewStatelessHandleAllocatingCASFileFactory(
 				virtual.NewBlobAccessCASFileFactory(
 					context.Background(),
-					d.retryingContentAddressableStorage,
+					d.readInfo,
 					errorLogger,
 				),
 				d.handleAllocator.New(),
