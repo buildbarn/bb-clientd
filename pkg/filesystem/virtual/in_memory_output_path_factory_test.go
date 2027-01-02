@@ -37,6 +37,7 @@ func TestInMemoryOutputPathFactory(t *testing.T) {
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	outputPath := outputPathFactory.StartInitialBuild(
 		path.MustNewComponent("my-output-path"),
+		re_vfs.LookupRootDirectoryParent,
 		casFileFactory,
 		digest.MustNewFunction("default-scheduler", remoteexecution.DigestFunction_SHA256),
 		errorLogger,
@@ -51,4 +52,9 @@ func TestInMemoryOutputPathFactory(t *testing.T) {
 	lastDataModificationTime, ok := attributes.GetLastDataModificationTime()
 	require.True(t, ok)
 	require.Equal(t, time.Unix(1000, 0), lastDataModificationTime)
+
+	// The provided callback should be used to look up the parent.
+	parent, _, s := outputPath.VirtualLookupParent()
+	require.Equal(t, re_vfs.StatusOK, s)
+	require.Nil(t, parent)
 }

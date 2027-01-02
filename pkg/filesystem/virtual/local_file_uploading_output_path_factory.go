@@ -39,9 +39,9 @@ func NewLocalFileUploadingOutputPathFactory(
 	}
 }
 
-func (opf *localFileUploadingOutputPathFactory) StartInitialBuild(outputBaseID path.Component, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
+func (opf *localFileUploadingOutputPathFactory) StartInitialBuild(outputBaseID path.Component, lookupParent virtual.ParentLookupFunc, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
 	return &localFileUploadingOutputPath{
-		OutputPath:   opf.OutputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, errorLogger),
+		OutputPath:   opf.OutputPathFactory.StartInitialBuild(outputBaseID, lookupParent, casFileFactory, digestFunction, errorLogger),
 		factory:      opf,
 		outputBaseID: outputBaseID,
 	}

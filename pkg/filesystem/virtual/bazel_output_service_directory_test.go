@@ -47,6 +47,7 @@ func TestBazelOutputServiceDirectoryClean(t *testing.T) {
 	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
+		re_vfs.LookupRootDirectoryParent,
 		outputPathFactory,
 		bareChunkStorage,
 		bareChunkMappingStorage,
@@ -90,12 +91,22 @@ func TestBazelOutputServiceDirectoryClean(t *testing.T) {
 		casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 		casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 		outputPath := mock.NewMockOutputPath(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("a448da900e7bd4b025ab91da2aba6244")})
 		outputPathFactory.EXPECT().StartInitialBuild(
 			path.MustNewComponent("a448da900e7bd4b025ab91da2aba6244"),
 			gomock.Any(),
+			gomock.Any(),
 			digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256),
 			gomock.Any(),
-		).Return(outputPath)
+		).DoAndReturn(func(outputBaseID path.Component, lookupParent re_vfs.ParentLookupFunc, casFileFactory re_vfs.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) cd_vfs.OutputPath {
+			// The output path should be able to look up
+			// where it is stored.
+			parent, name, s := lookupParent()
+			require.Equal(t, re_vfs.StatusOK, s)
+			require.Same(t, d, parent)
+			require.Equal(t, outputBaseID, name)
+			return outputPath
+		})
 		outputPath.EXPECT().FilterChildren(gomock.Any())
 
 		args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
@@ -127,7 +138,7 @@ func TestBazelOutputServiceDirectoryClean(t *testing.T) {
 
 		// A second removal attempt succeeds.
 		outputPath.EXPECT().RemoveAllChildren(true)
-		dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("a448da900e7bd4b025ab91da2aba6244"))
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("a448da900e7bd4b025ab91da2aba6244")})
 		_, err = d.Clean(ctx, &bazeloutputservice.CleanRequest{
 			OutputBaseId: "a448da900e7bd4b025ab91da2aba6244",
 		})
@@ -162,6 +173,7 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
+		re_vfs.LookupRootDirectoryParent,
 		outputPathFactory,
 		bareChunkStorage,
 		bareChunkMappingStorage,
@@ -256,8 +268,10 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 		casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 		casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 		outputPath := mock.NewMockOutputPath(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("9da951b8cb759233037166e28f7ea186")})
 		outputPathFactory.EXPECT().StartInitialBuild(
 			path.MustNewComponent("9da951b8cb759233037166e28f7ea186"),
+			gomock.Any(),
 			gomock.Any(),
 			digest.MustNewFunction("my-cluster", remoteexecution.DigestFunction_SHA256),
 			gomock.Any(),
@@ -633,6 +647,7 @@ func TestBazelOutputServiceDirectoryStageArtifacts(t *testing.T) {
 	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
+		re_vfs.LookupRootDirectoryParent,
 		outputPathFactory,
 		bareChunkStorage,
 		bareChunkMappingStorage,
@@ -672,8 +687,10 @@ func TestBazelOutputServiceDirectoryStageArtifacts(t *testing.T) {
 	casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 	outputPath := mock.NewMockOutputPath(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("c6adef0d5ca1888a4aa847fb51229a8c")})
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("c6adef0d5ca1888a4aa847fb51229a8c"),
+		gomock.Any(),
 		gomock.Any(),
 		digest.MustNewFunction("my-cluster", remoteexecution.DigestFunction_MD5),
 		gomock.Any(),
@@ -802,6 +819,7 @@ func TestBazelOutputServiceDirectoryBatchStat(t *testing.T) {
 	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
+		re_vfs.LookupRootDirectoryParent,
 		outputPathFactory,
 		bareChunkStorage,
 		bareChunkMappingStorage,
@@ -831,8 +849,10 @@ func TestBazelOutputServiceDirectoryBatchStat(t *testing.T) {
 	casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 	outputPath := mock.NewMockOutputPath(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("9da951b8cb759233037166e28f7ea186")})
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("9da951b8cb759233037166e28f7ea186"),
+		gomock.Any(),
 		gomock.Any(),
 		digest.MustNewFunction("my-cluster", remoteexecution.DigestFunction_MD5),
 		gomock.Any(),
@@ -1099,6 +1119,7 @@ func TestBazelOutputServiceDirectoryVirtualLookup(t *testing.T) {
 	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
+		re_vfs.LookupRootDirectoryParent,
 		outputPathFactory,
 		bareChunkStorage,
 		bareChunkMappingStorage,
@@ -1124,8 +1145,10 @@ func TestBazelOutputServiceDirectoryVirtualLookup(t *testing.T) {
 	casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 	outputPath := mock.NewMockOutputPath(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("eaf1d65b7ab802934e6b57d0e14b3f30")})
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("eaf1d65b7ab802934e6b57d0e14b3f30"),
+		gomock.Any(),
 		gomock.Any(),
 		digest.MustNewFunction("", remoteexecution.DigestFunction_MD5),
 		gomock.Any(),
@@ -1167,7 +1190,7 @@ func TestBazelOutputServiceDirectoryVirtualLookup(t *testing.T) {
 
 	// Remove the output path.
 	outputPath.EXPECT().RemoveAllChildren(true)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("eaf1d65b7ab802934e6b57d0e14b3f30"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("eaf1d65b7ab802934e6b57d0e14b3f30")})
 
 	_, err = d.Clean(ctx, &bazeloutputservice.CleanRequest{
 		OutputBaseId: "eaf1d65b7ab802934e6b57d0e14b3f30",
@@ -1199,6 +1222,7 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 	d := cd_vfs.NewBazelOutputServiceDirectory(
 		handleAllocator,
+		re_vfs.LookupRootDirectoryParent,
 		outputPathFactory,
 		bareChunkStorage,
 		bareChunkMappingStorage,
@@ -1230,8 +1254,10 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 	casFileHandleAllocator1 := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation1.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator1)
 	outputPath1 := mock.NewMockOutputPath(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("83f3e6ff93a5403cbfb14682d8165968")})
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("83f3e6ff93a5403cbfb14682d8165968"),
+		gomock.Any(),
 		gomock.Any(),
 		digest.MustNewFunction("", remoteexecution.DigestFunction_MD5),
 		gomock.Any(),
@@ -1261,8 +1287,10 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 	casFileHandleAllocator2 := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation2.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator2)
 	outputPath2 := mock.NewMockOutputPath(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("d4b145a6191c6d8d037d13986274d08d")})
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("d4b145a6191c6d8d037d13986274d08d"),
+		gomock.Any(),
 		gomock.Any(),
 		digest.MustNewFunction("", remoteexecution.DigestFunction_MD5),
 		gomock.Any(),
@@ -1363,14 +1391,14 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 
 	// Remove all output paths.
 	outputPath1.EXPECT().RemoveAllChildren(true)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("83f3e6ff93a5403cbfb14682d8165968"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("83f3e6ff93a5403cbfb14682d8165968")})
 	_, err = d.Clean(ctx, &bazeloutputservice.CleanRequest{
 		OutputBaseId: "83f3e6ff93a5403cbfb14682d8165968",
 	})
 	require.NoError(t, err)
 
 	outputPath2.EXPECT().RemoveAllChildren(true)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("d4b145a6191c6d8d037d13986274d08d"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("d4b145a6191c6d8d037d13986274d08d")})
 	_, err = d.Clean(ctx, &bazeloutputservice.CleanRequest{
 		OutputBaseId: "d4b145a6191c6d8d037d13986274d08d",
 	})
@@ -1400,6 +1428,7 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 				dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
 				d := cd_vfs.NewBazelOutputServiceDirectory(
 					handleAllocator,
+					re_vfs.LookupRootDirectoryParent,
 					outputPathFactory,
 					mock.NewMockBlobAccess[*chunk.Chunk](ctrl),
 					mock.NewMockBlobAccess[chunk.Mapping](ctrl),
@@ -1439,10 +1468,13 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 				}
 				outputPath := mock.NewMockOutputPath(ctrl)
 				if phase != "UnopenedClean" {
-					restore := outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("base"), gomock.Any(), digestFunction, gomock.Any()).Return(outputPath)
+					dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("base")})
+					restore := outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("base"), gomock.Any(), gomock.Any(), digestFunction, gomock.Any()).Return(outputPath)
 					filter := outputPath.EXPECT().FilterChildren(gomock.Any())
 					if phase == "Restore" {
-						restore.Do(func(path.Component, re_vfs.CASFileFactory, digest.Function, util.ErrorLogger) { block() })
+						restore.Do(func(path.Component, re_vfs.ParentLookupFunc, re_vfs.CASFileFactory, digest.Function, util.ErrorLogger) {
+							block()
+						})
 					} else if phase == "Filter" {
 						filter.Do(func(re_vfs.ChildFilter) { block() })
 					} else {
@@ -1463,7 +1495,7 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 				case "Clean", "UnopenedClean":
 					if phase == "Clean" {
 						outputPath.EXPECT().RemoveAllChildren(true).Do(func(bool) { block() })
-						dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("base"))
+						dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("base")})
 					} else {
 						outputPathFactory.EXPECT().Clean(path.MustNewComponent("base")).Do(func(path.Component) { block() })
 					}
@@ -1491,7 +1523,8 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 
 				// Every RPC on another base can finish while this one is busy.
 				otherPath := mock.NewMockOutputPath(ctrl)
-				outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("other"), gomock.Any(), digestFunction, gomock.Any()).Return(otherPath)
+				dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("other")})
+				outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("other"), gomock.Any(), gomock.Any(), digestFunction, gomock.Any()).Return(otherPath)
 				otherPath.EXPECT().FilterChildren(gomock.Any())
 				require.NoError(t, startBuild(ctx, "other", "other-build"))
 				_, err = d.StageArtifacts(ctx, &bazeloutputservice.StageArtifactsRequest{BuildId: "other-build"})
@@ -1502,7 +1535,7 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 				_, err = d.FinalizeBuild(ctx, &bazeloutputservice.FinalizeBuildRequest{BuildId: "other-build"})
 				require.NoError(t, err)
 				otherPath.EXPECT().RemoveAllChildren(true)
-				dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("other"))
+				dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("other")})
 				_, err = d.Clean(ctx, &bazeloutputservice.CleanRequest{OutputBaseId: "other"})
 				require.NoError(t, err)
 
@@ -1552,7 +1585,8 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 					}()
 				}
 				if phase == "Clean" || phase == "UnopenedClean" {
-					outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("base"), gomock.Any(), digestFunction, gomock.Any()).Return(outputPath)
+					dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("base")})
+					outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("base"), gomock.Any(), gomock.Any(), digestFunction, gomock.Any()).Return(outputPath)
 				}
 				outputPath.EXPECT().FilterChildren(gomock.Any())
 				started := make(chan error, 1)

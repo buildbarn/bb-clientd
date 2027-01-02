@@ -23,13 +23,13 @@ git_override(
 
 git_override(
     module_name = "com_github_buildbarn_bb_remote_execution",
-    commit = "6fc22e739b0423b78279c8a715f4f7c14b105573",
+    commit = "539cba388901153dd7fee3b8ae4676a535f01ca6",
     remote = "https://github.com/buildbarn/bb-remote-execution.git",
 )
 
 git_override(
     module_name = "com_github_buildbarn_bb_storage",
-    commit = "429795059de7d3a2c27e0495c0f69a0a5ecd968b",
+    commit = "ec2d2c4e8b68cefb2a16496141cb84fd26007e56",
     remote = "https://github.com/buildbarn/bb-storage.git",
 )
 
@@ -77,10 +77,6 @@ go_deps_dev = use_extension("@gazelle//:extensions.bzl", "go_deps", dev_dependen
 go_deps_dev.gazelle_override(
     build_file_generation = "on",
     path = "github.com/cncf/xds/go",
-)
-go_deps_dev.module_override(
-    patches = ["@com_github_buildbarn_bb_storage//:patches/com_github_grpc_ecosystem_go_grpc_prometheus/client-metrics-prevent-handled-twice.diff"],
-    path = "github.com/grpc-ecosystem/go-grpc-prometheus",
 )
 go_deps_dev.module_override(
     # Backport the 32-bit Linux splice fix until go-fuse is newer than v2.12.1.

@@ -31,7 +31,7 @@ func NewInMemoryOutputPathFactory(filePool pool.FilePool, symlinkFactory virtual
 	}
 }
 
-func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Component, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
+func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Component, lookupParent virtual.ParentLookupFunc, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
 	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
 	namedAttributesFactory := virtual.NewInMemoryNamedAttributesFactory(
 		virtual.NewHandleAllocatingFileAllocator(
@@ -66,6 +66,7 @@ func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Compon
 			/* hiddenFilesMatcher = */ func(string) bool { return false },
 			opf.clock,
 			virtual.CaseSensitiveComponentNormalizer,
+			lookupParent,
 			defaultAttributesSetter,
 			namedAttributesFactory,
 		),
