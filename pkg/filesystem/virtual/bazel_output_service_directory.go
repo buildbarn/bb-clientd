@@ -2,6 +2,7 @@ package virtual
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -24,6 +25,14 @@ type buildState struct {
 	id                 string
 	digestFunction     digest.Function
 	scopeWalkerFactory *path.VirtualRootScopeWalkerFactory
+
+	// The identifier of the build in the output path's change
+	// tracker, the change count that StartBuild() obtained from it,
+	// and what StartBuild() reported, so that a retried call to
+	// StartBuild() reports the same.
+	trackerGeneration         uint64
+	trackerChangeCount        uint64
+	initialOutputPathContents *bazeloutputservice.InitialOutputPathContents
 }
 
 type outputPathState struct {
@@ -39,6 +48,16 @@ type outputPathState struct {
 	next         *outputPathState
 	cookie       uint64
 	outputBaseID path.Component
+
+	// The ID of the last build that was finalized, and the output
+	// path's change count right after doing so. If the change count
+	// is still the same when the next build starts, the output path
+	// still holds that build's results, and StartBuild() reports
+	// this through InitialOutputPathContents. Cleared when a build
+	// starts, so that a build that is never finalized can't be
+	// reported.
+	lastFinalizedBuildID  string
+	changeCountAtFinalize uint64
 }
 
 // BazelOutputServiceDirectory is FUSE directory that acts as the
@@ -337,8 +356,8 @@ func (d *BazelOutputServiceDirectory) StartBuild(ctx context.Context, request *b
 	defer release()
 
 	d.lock.Lock()
-	state, ok := d.buildIDs[request.BuildId]
-	if !ok {
+	state, retried := d.buildIDs[request.BuildId]
+	if !retried {
 		state, ok = d.outputBaseIDs[outputBaseID]
 		if ok {
 			if buildState := state.buildState; buildState != nil {
@@ -406,13 +425,48 @@ func (d *BazelOutputServiceDirectory) StartBuild(ctx context.Context, request *b
 		return nil, util.StatusWrap(err, "Failed to filter contents of the output path")
 	}
 
-	return &bazeloutputservice.StartBuildResponse{
-		// TODO: Fill in InitialOutputPathContents, so that the
-		// client can skip parts of its analysis. The easiest
-		// way to achieve this would be to freeze the contents
-		// of the output path between builds.
+	response := &bazeloutputservice.StartBuildResponse{
 		OutputPathSuffix: outputPathSuffix.GetUNIXString(),
-	}, nil
+	}
+
+	// Report that the output path is identical to the results of
+	// the last finalized build if nothing has changed since,
+	// including files that filterMissingChildren() just removed.
+	// Any change means that InitialOutputPathContents is left
+	// unset, which the protocol permits. Changes made from here on
+	// are made during this build.
+	tracker := state.rootDirectory.GetChangeTracker()
+	if tracker == nil {
+		return response, nil
+	}
+	d.lock.Lock()
+	buildState := state.buildState
+	d.lock.Unlock()
+	if retried && buildState.trackerGeneration != 0 {
+		// The tracker already tracks this build. Report the same
+		// as before, unless the output path changed since, for
+		// example because filterMissingChildren() removed files.
+		if changeCount, ok := tracker.GetChangeCount(); ok && changeCount == buildState.trackerChangeCount {
+			response.InitialOutputPathContents = buildState.initialOutputPathContents
+		}
+		return response, nil
+	}
+	d.lock.Lock()
+	lastFinalizedBuildID, changeCountAtFinalize := state.lastFinalizedBuildID, state.changeCountAtFinalize
+	state.lastFinalizedBuildID = ""
+	d.lock.Unlock()
+	generation, changeCount, ok := tracker.StartBuild()
+	if ok && lastFinalizedBuildID != "" && changeCount == changeCountAtFinalize {
+		response.InitialOutputPathContents = &bazeloutputservice.InitialOutputPathContents{
+			BuildId: lastFinalizedBuildID,
+		}
+	}
+	d.lock.Lock()
+	buildState.trackerGeneration = generation
+	buildState.trackerChangeCount = changeCount
+	buildState.initialOutputPathContents = response.InitialOutputPathContents
+	d.lock.Unlock()
+	return response, nil
 }
 
 // getOutputPathAndBuildState returns the state objects associated with
@@ -710,9 +764,194 @@ func (d *BazelOutputServiceDirectory) BatchStat(ctx context.Context, request *ba
 // the file is modified after finalization, it may be reported through
 // InitialOutputPathContents.
 func (d *BazelOutputServiceDirectory) FinalizeArtifacts(ctx context.Context, request *bazeloutputservice.FinalizeArtifactsRequest) (*bazeloutputservice.FinalizeArtifactsResponse, error) {
-	// TODO: Properly track which artifacts are finalized, so that
-	// we can accurately report which files are modified.
+	d.lock.Lock()
+	outputPathState, ok := d.buildIDs[request.BuildId]
+	var generation uint64
+	var buildState *buildState
+	if ok {
+		buildState = outputPathState.buildState
+		generation = buildState.trackerGeneration
+	}
+	d.lock.Unlock()
+	if !ok {
+		return nil, status.Errorf(codes.FailedPrecondition, "Build ID %#v is not associated with any running build", request.BuildId)
+	}
+
+	// Let the change tracker know that Bazel vouches for these
+	// files, so that it may account for them having been removed
+	// and recreated during the build.
+	tracker := outputPathState.rootDirectory.GetChangeTracker()
+	if tracker == nil {
+		return &bazeloutputservice.FinalizeArtifactsResponse{}, nil
+	}
+	for _, artifact := range request.Artifacts {
+		// A tree artifact is finalized as a whole, in addition to
+		// its files. Its digests aren't needed here.
+		var isTree bool
+		if artifact.Locator != nil {
+			isTree = artifact.Locator.MessageIs((*bazeloutputservicerev2.TreeArtifactLocator)(nil))
+		}
+		directories, components, leaf, tree, ok := lookupFinalizedPath(outputPathState.rootDirectory, artifact.Path)
+		switch {
+		case ok && isTree && tree != nil:
+			tracker.FinalizedTree(generation, directories, components, tree)
+			tracker.CheckStillAtPath(generation, directories, components, virtual.PrepopulatedDirectoryChild{}.FromDirectory(tree))
+		case ok && !isTree && leaf != nil:
+			tracker.Finalized(generation, directories, components, leaf)
+			tracker.CheckStillAtPath(generation, directories, components, virtual.PrepopulatedDirectoryChild{}.FromLeaf(leaf))
+			if isSymlink(ctx, leaf) {
+				// Bazel's metadata of the file is that of
+				// the file the symbolic link resolves to.
+				d.finalizeSymlinkTarget(ctx, tracker, generation, outputPathState.rootDirectory, buildState, artifact.Path)
+			}
+		default:
+			tracker.FinalizedPathNotFound(generation)
+		}
+	}
 	return &bazeloutputservice.FinalizeArtifactsResponse{}, nil
+}
+
+func isSymlink(ctx context.Context, leaf virtual.LinkableLeaf) bool {
+	var attributes virtual.Attributes
+	leaf.VirtualGetAttributes(ctx, virtual.AttributesMaskFileType, &attributes)
+	return attributes.GetFileType() == filesystem.FileTypeSymlink
+}
+
+// finalizeSymlinkTarget reports the file that a finalized symbolic link
+// resolves to as finalized as well, if it is within the output path.
+func (d *BazelOutputServiceDirectory) finalizeSymlinkTarget(ctx context.Context, tracker *OutputPathChangeTracker, generation uint64, root virtual.PrepopulatedDirectory, buildState *buildState, p string) {
+	w := finalizedTargetWalker{
+		context:     ctx,
+		directories: []virtual.PrepopulatedDirectory{root},
+	}
+	_, scopeWalker := path.EmptyBuilder.Join(
+		buildState.scopeWalkerFactory.New(path.NewLoopDetectingScopeWalker(&w)),
+	)
+	if err := path.Resolve(path.UNIXFormat.NewParser(p), scopeWalker); err != nil || w.isDirectory {
+		tracker.FinalizedPathNotFound(generation)
+	} else if w.leaf != nil {
+		tracker.Finalized(generation, w.directories, w.components, w.leaf)
+		tracker.CheckStillAtPath(generation, w.directories, w.components, virtual.PrepopulatedDirectoryChild{}.FromLeaf(w.leaf))
+	}
+}
+
+// finalizedTargetWalker is an implementation of ScopeWalker and
+// ComponentWalker that resolves a path within the output path,
+// following symbolic links. It leaves leaf unset if the path resolves
+// to something outside the output path.
+type finalizedTargetWalker struct {
+	context     context.Context
+	directories []virtual.PrepopulatedDirectory
+	components  []path.Component
+	leaf        virtual.LinkableLeaf
+	isDirectory bool
+}
+
+func (cw *finalizedTargetWalker) OnAbsolute() (path.ComponentWalker, error) {
+	cw.directories = cw.directories[:1]
+	cw.components = cw.components[:0]
+	return cw, nil
+}
+
+func (cw *finalizedTargetWalker) OnRelative() (path.ComponentWalker, error) {
+	return cw, nil
+}
+
+func (cw *finalizedTargetWalker) OnDriveLetter(driveLetter rune) (path.ComponentWalker, error) {
+	return nil, status.Error(codes.Unimplemented, "Drive letters not supported")
+}
+
+func (cw *finalizedTargetWalker) OnShare(server, share string) (path.ComponentWalker, error) {
+	return nil, status.Error(codes.Unimplemented, "Shares not supported")
+}
+
+func (cw *finalizedTargetWalker) lookup(name path.Component) (virtual.PrepopulatedDirectory, virtual.LinkableLeaf, path.Parser, error) {
+	child, err := cw.directories[len(cw.directories)-1].LookupChild(name)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	directory, leaf := child.GetPair()
+	if directory != nil {
+		return directory, nil, nil, nil
+	}
+	var attributes virtual.Attributes
+	leaf.VirtualGetAttributes(cw.context, virtual.AttributesMaskSymlinkTarget, &attributes)
+	target, _ := attributes.GetSymlinkTarget()
+	return nil, leaf, target, nil
+}
+
+func (cw *finalizedTargetWalker) OnDirectory(name path.Component) (path.GotDirectoryOrSymlink, error) {
+	directory, _, target, err := cw.lookup(name)
+	if err != nil {
+		return nil, err
+	}
+	if directory != nil {
+		cw.directories = append(cw.directories, directory)
+		cw.components = append(cw.components, name)
+		return path.GotDirectory{Child: cw, IsReversible: true}, nil
+	}
+	if target == nil {
+		return nil, syscall.ENOTDIR
+	}
+	return path.GotSymlink{Parent: cw, Target: target}, nil
+}
+
+func (cw *finalizedTargetWalker) OnTerminal(name path.Component) (*path.GotSymlink, error) {
+	directory, leaf, target, err := cw.lookup(name)
+	if err != nil {
+		return nil, err
+	}
+	if directory != nil {
+		cw.isDirectory = true
+		return nil, nil
+	}
+	if target != nil {
+		return &path.GotSymlink{Parent: cw, Target: target}, nil
+	}
+	cw.components = append(cw.components, name)
+	cw.leaf = leaf
+	return nil, nil
+}
+
+func (cw *finalizedTargetWalker) OnUp() (path.ComponentWalker, error) {
+	if len(cw.directories) == 1 {
+		// Leaving the output path.
+		return path.VoidComponentWalker, nil
+	}
+	cw.directories = cw.directories[:len(cw.directories)-1]
+	cw.components = cw.components[:len(cw.components)-1]
+	return cw, nil
+}
+
+// lookupFinalizedPath resolves the path of a finalized file or tree
+// artifact relative to the output path. It returns the directories
+// along the path and the path's components, and the file or directory
+// at the path, or false if nothing is present at the path.
+func lookupFinalizedPath(root virtual.PrepopulatedDirectory, p string) ([]virtual.PrepopulatedDirectory, []path.Component, virtual.LinkableLeaf, virtual.PrepopulatedDirectory, bool) {
+	var components []path.Component
+	for _, name := range strings.Split(p, "/") {
+		component, ok := path.NewComponent(name)
+		if !ok {
+			return nil, nil, nil, nil, false
+		}
+		components = append(components, component)
+	}
+	directories := []virtual.PrepopulatedDirectory{root}
+	for i, component := range components {
+		child, err := directories[len(directories)-1].LookupChild(component)
+		if err != nil {
+			return nil, nil, nil, nil, false
+		}
+		directory, leaf := child.GetPair()
+		if i == len(components)-1 {
+			return directories, components, leaf, directory, true
+		}
+		if directory == nil {
+			return nil, nil, nil, nil, false
+		}
+		directories = append(directories, directory)
+	}
+	return nil, nil, nil, nil, false
 }
 
 // FinalizeBuild can be called by a build client to indicate the current
@@ -742,7 +981,20 @@ func (d *BazelOutputServiceDirectory) FinalizeBuild(ctx context.Context, request
 		delete(d.buildIDs, buildState.id)
 		outputPathState.buildState = nil
 		d.lock.Unlock()
+		// Any change made after the tracker stops tracking the
+		// build counts against the next build.
+		var accounted bool
+		var changeCount uint64
+		if tracker := outputPathState.rootDirectory.GetChangeTracker(); tracker != nil {
+			accounted, changeCount = tracker.FinishBuild(buildState.trackerGeneration, request.BuildSuccessful)
+		}
 		outputPathState.rootDirectory.FinalizeBuild(ctx, buildState.digestFunction)
+		if accounted {
+			d.lock.Lock()
+			outputPathState.lastFinalizedBuildID = buildState.id
+			outputPathState.changeCountAtFinalize = changeCount
+			d.lock.Unlock()
+		}
 	} else {
 		d.lock.Unlock()
 	}

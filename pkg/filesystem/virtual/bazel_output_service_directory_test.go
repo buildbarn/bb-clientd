@@ -2,6 +2,9 @@ package virtual_test
 
 import (
 	"context"
+	"io"
+	"sort"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -10,11 +13,15 @@ import (
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/buildbarn/bb-clientd/internal/mock"
 	cd_vfs "github.com/buildbarn/bb-clientd/pkg/filesystem/virtual"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	re_vfs "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
 	bazeloutputservicerev2 "github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice/rev2"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
+	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/bb-storage/pkg/random"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	"github.com/stretchr/testify/require"
@@ -78,6 +85,7 @@ func TestBazelOutputServiceDirectoryClean(t *testing.T) {
 		casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 		casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 		outputPath := mock.NewMockOutputPath(ctrl)
+		outputPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 		outputPathFactory.EXPECT().StartInitialBuild(
 			path.MustNewComponent("a448da900e7bd4b025ab91da2aba6244"),
 			gomock.Any(),
@@ -234,6 +242,7 @@ func TestBazelOutputServiceDirectoryStartBuild(t *testing.T) {
 		casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 		casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 		outputPath := mock.NewMockOutputPath(ctrl)
+		outputPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 		outputPathFactory.EXPECT().StartInitialBuild(
 			path.MustNewComponent("9da951b8cb759233037166e28f7ea186"),
 			gomock.Any(),
@@ -635,6 +644,7 @@ func TestBazelOutputServiceDirectoryStageArtifacts(t *testing.T) {
 	casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 	outputPath := mock.NewMockOutputPath(ctrl)
+	outputPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("c6adef0d5ca1888a4aa847fb51229a8c"),
 		gomock.Any(),
@@ -784,6 +794,7 @@ func TestBazelOutputServiceDirectoryBatchStat(t *testing.T) {
 	casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 	outputPath := mock.NewMockOutputPath(ctrl)
+	outputPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("9da951b8cb759233037166e28f7ea186"),
 		gomock.Any(),
@@ -1067,6 +1078,7 @@ func TestBazelOutputServiceDirectoryVirtualLookup(t *testing.T) {
 	casFileHandleAllocator := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator)
 	outputPath := mock.NewMockOutputPath(ctrl)
+	outputPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("eaf1d65b7ab802934e6b57d0e14b3f30"),
 		gomock.Any(),
@@ -1163,6 +1175,7 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 	casFileHandleAllocator1 := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation1.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator1)
 	outputPath1 := mock.NewMockOutputPath(ctrl)
+	outputPath1.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("83f3e6ff93a5403cbfb14682d8165968"),
 		gomock.Any(),
@@ -1194,6 +1207,7 @@ func TestBazelOutputServiceDirectoryVirtualReadDir(t *testing.T) {
 	casFileHandleAllocator2 := mock.NewMockStatelessHandleAllocator(ctrl)
 	casFileHandleAllocation2.EXPECT().AsStatelessAllocator().Return(casFileHandleAllocator2)
 	outputPath2 := mock.NewMockOutputPath(ctrl)
+	outputPath2.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 	outputPathFactory.EXPECT().StartInitialBuild(
 		path.MustNewComponent("d4b145a6191c6d8d037d13986274d08d"),
 		gomock.Any(),
@@ -1365,6 +1379,7 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 					<-resume
 				}
 				outputPath := mock.NewMockOutputPath(ctrl)
+				outputPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 				if phase != "UnopenedClean" {
 					restore := outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("base"), gomock.Any(), digestFunction, gomock.Any()).Return(outputPath)
 					filter := outputPath.EXPECT().FilterChildren(gomock.Any())
@@ -1418,6 +1433,7 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 
 				// Every RPC on another base can finish while this one is busy.
 				otherPath := mock.NewMockOutputPath(ctrl)
+				otherPath.EXPECT().GetChangeTracker().Return(nil).AnyTimes()
 				outputPathFactory.EXPECT().StartInitialBuild(path.MustNewComponent("other"), gomock.Any(), digestFunction, gomock.Any()).Return(otherPath)
 				otherPath.EXPECT().FilterChildren(gomock.Any())
 				require.NoError(t, startBuild(ctx, "other", "other-build"))
@@ -1510,4 +1526,663 @@ func TestBazelOutputServiceDirectoryLifecycleContention(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestBazelOutputServiceDirectoryInitialOutputPathContents(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	outputPathFactory := mock.NewMockOutputPathFactory(ctrl)
+	dHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
+	handleAllocator.EXPECT().New().Return(dHandleAllocation)
+	dHandle := mock.NewMockStatefulDirectoryHandle(ctrl)
+	dHandleAllocation.EXPECT().AsStatefulDirectory(gomock.Any()).Return(dHandle)
+	d := cd_vfs.NewBazelOutputServiceDirectory(
+		handleAllocator,
+		outputPathFactory,
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockDirectoryFetcher(ctrl),
+		mock.NewMockSymlinkFactory(ctrl),
+		/* maximumMessageSizeBytes = */ 10000,
+	)
+
+	casFileHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
+	handleAllocator.EXPECT().New().Return(casFileHandleAllocation)
+	casFileHandleAllocation.EXPECT().AsStatelessAllocator().Return(mock.NewMockStatelessHandleAllocator(ctrl))
+	outputPath := mock.NewMockOutputPath(ctrl)
+	tracker := cd_vfs.NewOutputPathChangeTracker()
+	outputPath.EXPECT().GetChangeTracker().Return(tracker).AnyTimes()
+	digestFunction := digest.MustNewFunction("my-cluster", remoteexecution.DigestFunction_SHA256)
+	outputPathFactory.EXPECT().StartInitialBuild(
+		path.MustNewComponent("9da951b8cb759233037166e28f7ea186"),
+		gomock.Any(),
+		digestFunction,
+		gomock.Any(),
+	).Return(outputPath)
+
+	args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
+		InstanceName:   "my-cluster",
+		DigestFunction: remoteexecution.DigestFunction_SHA256,
+	})
+	require.NoError(t, err)
+	startBuild := func(buildID string) *bazeloutputservice.StartBuildResponse {
+		outputPath.EXPECT().FilterChildren(gomock.Any())
+		response, err := d.StartBuild(ctx, &bazeloutputservice.StartBuildRequest{
+			OutputBaseId:     "9da951b8cb759233037166e28f7ea186",
+			BuildId:          buildID,
+			Args:             args,
+			OutputPathPrefix: "/home/bob/bb_clientd/outputs",
+			OutputPathAliases: map[string]string{
+				"/home/bob/.cache/bazel/_bazel_bob/a448da900e7bd4b025ab91da2aba6244/execroot/myproject/bazel-out": ".",
+			},
+		})
+		require.NoError(t, err)
+		return response
+	}
+	finalizeBuild := func(buildID string) {
+		outputPath.EXPECT().FinalizeBuild(gomock.Any(), digestFunction)
+		_, err := d.FinalizeBuild(ctx, &bazeloutputservice.FinalizeBuildRequest{BuildId: buildID})
+		require.NoError(t, err)
+	}
+	unchangedSince := func(buildID string) *bazeloutputservice.StartBuildResponse {
+		return &bazeloutputservice.StartBuildResponse{
+			OutputPathSuffix: "9da951b8cb759233037166e28f7ea186",
+			InitialOutputPathContents: &bazeloutputservice.InitialOutputPathContents{
+				BuildId: buildID,
+			},
+		}
+	}
+	unknown := &bazeloutputservice.StartBuildResponse{
+		OutputPathSuffix: "9da951b8cb759233037166e28f7ea186",
+	}
+
+	// A new output path is not based on a previous build.
+	testutil.RequireEqualProto(t, unknown, startBuild("build1"))
+	finalizeBuild("build1")
+
+	// Nothing changed since build1 was finalized.
+	testutil.RequireEqualProto(t, unchangedSince("build1"), startBuild("build2"))
+	finalizeBuild("build2")
+
+	// Something changed since build2 was finalized.
+	directory := mock.NewMockPrepopulatedDirectory(ctrl)
+	leaf := newLeafOfType(ctrl, filesystem.FileTypeRegularFile)
+	tracker.EntryAdded(directory, path.MustNewComponent("file"), re_vfs.PrepopulatedDirectoryChild{}.FromLeaf(leaf), re_vfs.EntryCreated)
+	testutil.RequireEqualProto(t, unknown, startBuild("build3"))
+
+	// build3 was never finalized, so nothing can be reported.
+	testutil.RequireEqualProto(t, unknown, startBuild("build4"))
+	finalizeBuild("build4")
+	testutil.RequireEqualProto(t, unchangedSince("build4"), startBuild("build5"))
+
+	// A file that existed when build5 started is removed during
+	// it and never finalized again, so the results of build5 are
+	// not reported either.
+	tracker.EntryRemoved(directory, path.MustNewComponent("file"), re_vfs.PrepopulatedDirectoryChild{}.FromLeaf(leaf), false)
+	finalizeBuild("build5")
+	testutil.RequireEqualProto(t, unknown, startBuild("build6"))
+
+	// The same, but now Bazel finalizes the file it recreated in
+	// its place, so the results of build6 are reported.
+	tracker.EntryRemoved(outputPath, path.MustNewComponent("file"), re_vfs.PrepopulatedDirectoryChild{}.FromLeaf(leaf), false)
+	recreated := newLeafOfType(ctrl, filesystem.FileTypeRegularFile)
+	outputPath.EXPECT().LookupChild(path.MustNewComponent("file")).
+		Return(re_vfs.PrepopulatedDirectoryChild{}.FromLeaf(recreated), nil).
+		Times(3)
+	_, err = d.FinalizeArtifacts(ctx, &bazeloutputservice.FinalizeArtifactsRequest{
+		BuildId:   "build6",
+		Artifacts: []*bazeloutputservice.FinalizeArtifactsRequest_Artifact{{Path: "file"}},
+	})
+	require.NoError(t, err)
+	finalizeBuild("build6")
+	testutil.RequireEqualProto(t, unchangedSince("build6"), startBuild("build7"))
+}
+
+func TestBazelOutputServiceDirectoryInitialOutputPathContentsEvictedTreeArtifact(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	// A real in-memory output path, so that the change count is
+	// the one StartBuild() uses in practice.
+	handleAllocator := re_vfs.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
+	d := cd_vfs.NewBazelOutputServiceDirectory(
+		handleAllocator,
+		cd_vfs.NewInMemoryOutputPathFactory(mock.NewMockFilePool(ctrl), symlinkFactory, handleAllocator, sort.Sort, clock.SystemClock),
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockBlobAccess(ctrl),
+		directoryFetcher,
+		symlinkFactory,
+		/* maximumTreeSizeBytes = */ 10000,
+	)
+	args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
+		DigestFunction: remoteexecution.DigestFunction_SHA256,
+	})
+	require.NoError(t, err)
+	startBuild := func(buildID string) *bazeloutputservice.StartBuildResponse {
+		response, err := d.StartBuild(ctx, &bazeloutputservice.StartBuildRequest{
+			OutputBaseId:      "9da951b8cb759233037166e28f7ea186",
+			BuildId:           buildID,
+			Args:              args,
+			OutputPathPrefix:  "/home/bob/bb_clientd/outputs",
+			OutputPathAliases: map[string]string{"/home/bob/.cache/bazel/_bazel_bob/9da951b8cb759233037166e28f7ea186/execroot/myproject/bazel-out": "."},
+		})
+		require.NoError(t, err)
+		return response
+	}
+
+	// The first build stages a tree artifact from the CAS. Nothing
+	// lists its contents, so they are never loaded.
+	require.Nil(t, startBuild("build1").InitialOutputPathContents)
+	locator, err := anypb.New(&bazeloutputservicerev2.TreeArtifactLocator{
+		TreeDigest: &remoteexecution.Digest{Hash: "8b1a9953c4611296a827abf8c47804d7e6c49c6b2b5f4b2c1d6a6f5e4d3c2b1a", SizeBytes: 100},
+	})
+	require.NoError(t, err)
+	stageResponse, err := d.StageArtifacts(ctx, &bazeloutputservice.StageArtifactsRequest{
+		BuildId:   "build1",
+		Artifacts: []*bazeloutputservice.StageArtifactsRequest_Artifact{{Path: "bin/tree", Locator: locator}},
+	})
+	require.NoError(t, err)
+	require.Len(t, stageResponse.Responses, 1)
+	require.Nil(t, stageResponse.Responses[0].Status)
+	_, err = d.FinalizeBuild(ctx, &bazeloutputservice.FinalizeBuildRequest{BuildId: "build1", BuildSuccessful: true})
+	require.NoError(t, err)
+
+	// Before the next build, the Tree is evicted from the CAS, so
+	// StartBuild() empties the tree artifact. The output path no
+	// longer holds the results of the first build.
+	directoryFetcher.EXPECT().GetTreeRootDirectory(gomock.Any(), gomock.Any()).
+		Return(nil, status.Error(codes.NotFound, "Tree evicted"))
+	require.Nil(t, startBuild("build2").InitialOutputPathContents)
+}
+
+// hookOutputPathFactory creates output paths that call a function after
+// finalizing a build, so that tests can change them at that point.
+type hookOutputPathFactory struct {
+	cd_vfs.OutputPathFactory
+	path       cd_vfs.OutputPath
+	onFinalize func(cd_vfs.OutputPath)
+}
+
+func (f *hookOutputPathFactory) StartInitialBuild(outputBaseID path.Component, casFileFactory re_vfs.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) cd_vfs.OutputPath {
+	f.path = &hookOutputPath{OutputPath: f.OutputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, errorLogger), factory: f}
+	return f.path
+}
+
+type hookOutputPath struct {
+	cd_vfs.OutputPath
+	factory *hookOutputPathFactory
+}
+
+func (op *hookOutputPath) FinalizeBuild(ctx context.Context, digestFunction digest.Function) {
+	op.OutputPath.FinalizeBuild(ctx, digestFunction)
+	if op.factory.onFinalize != nil {
+		op.factory.onFinalize(op.OutputPath)
+	}
+}
+
+func TestBazelOutputServiceDirectoryInitialOutputPathContentsChanges(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	handleAllocator := re_vfs.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	factory := &hookOutputPathFactory{
+		OutputPathFactory: cd_vfs.NewInMemoryOutputPathFactory(mock.NewMockFilePool(ctrl), symlinkFactory, handleAllocator, sort.Sort, clock.SystemClock),
+	}
+	d := cd_vfs.NewBazelOutputServiceDirectory(
+		handleAllocator,
+		factory,
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockDirectoryFetcher(ctrl),
+		symlinkFactory,
+		/* maximumTreeSizeBytes = */ 10000,
+	)
+	args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
+		DigestFunction: remoteexecution.DigestFunction_SHA256,
+	})
+	require.NoError(t, err)
+	startBuild := func(buildID string) *bazeloutputservice.InitialOutputPathContents {
+		response, err := d.StartBuild(ctx, &bazeloutputservice.StartBuildRequest{
+			OutputBaseId:      "9da951b8cb759233037166e28f7ea186",
+			BuildId:           buildID,
+			Args:              args,
+			OutputPathPrefix:  "/home/bob/bb_clientd/outputs",
+			OutputPathAliases: map[string]string{"/home/bob/.cache/bazel/_bazel_bob/9da951b8cb759233037166e28f7ea186/execroot/myproject/bazel-out": "."},
+		})
+		require.NoError(t, err)
+		return response.InitialOutputPathContents
+	}
+	finalizeBuild := func(buildID string) {
+		_, err := d.FinalizeBuild(ctx, &bazeloutputservice.FinalizeBuildRequest{BuildId: buildID, BuildSuccessful: true})
+		require.NoError(t, err)
+	}
+	unchangedSince := func(buildID string) *bazeloutputservice.InitialOutputPathContents {
+		return &bazeloutputservice.InitialOutputPathContents{BuildId: buildID}
+	}
+
+	// A build creates an output and finalizes it.
+	require.Nil(t, startBuild("build1"))
+	out := newLeafOfType(ctrl, filesystem.FileTypeRegularFile)
+	out.EXPECT().VirtualApply(gomock.Any()).Return(false).AnyTimes()
+	require.NoError(t, factory.path.CreateChildren(map[path.Component]re_vfs.InitialChild{
+		path.MustNewComponent("out"): re_vfs.InitialChild{}.FromLeaf(out),
+	}, false))
+	_, err = d.FinalizeArtifacts(ctx, &bazeloutputservice.FinalizeArtifactsRequest{
+		BuildId:   "build1",
+		Artifacts: []*bazeloutputservice.FinalizeArtifactsRequest_Artifact{{Path: "out"}},
+	})
+	require.NoError(t, err)
+	finalizeBuild("build1")
+
+	t.Run("RetriedStartBuild", func(t *testing.T) {
+		// A retried call to StartBuild() reports the same as
+		// the original one.
+		testutil.RequireEqualProto(t, unchangedSince("build1"), startBuild("build2"))
+		testutil.RequireEqualProto(t, unchangedSince("build1"), startBuild("build2"))
+		finalizeBuild("build2")
+
+		// Unless something changed in between. The change is
+		// part of the build, and isn't forgotten by retrying.
+		testutil.RequireEqualProto(t, unchangedSince("build2"), startBuild("build3"))
+		out.EXPECT().Unlink()
+		require.NoError(t, factory.path.Remove(path.MustNewComponent("out")))
+		require.Nil(t, startBuild("build3"))
+		finalizeBuild("build3")
+		require.Nil(t, startBuild("build4"), "out was removed during build3")
+		finalizeBuild("build4")
+	})
+
+	t.Run("ChangeWhileFinalizingOutputPath", func(t *testing.T) {
+		// A change made while the output path finalizes a
+		// build, for example while uploading files, counts
+		// against the next build.
+		testutil.RequireEqualProto(t, unchangedSince("build4"), startBuild("build5"))
+		late := newLeafOfType(ctrl, filesystem.FileTypeRegularFile)
+		late.EXPECT().VirtualApply(gomock.Any()).Return(false).AnyTimes()
+		factory.onFinalize = func(op cd_vfs.OutputPath) {
+			require.NoError(t, op.CreateChildren(map[path.Component]re_vfs.InitialChild{
+				path.MustNewComponent("late"): re_vfs.InitialChild{}.FromLeaf(late),
+			}, false))
+		}
+		finalizeBuild("build5")
+		factory.onFinalize = nil
+		require.Nil(t, startBuild("build6"), "late was created after build5")
+	})
+}
+
+func TestBazelOutputServiceDirectoryInitialOutputPathContentsHardLink(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	handleAllocator := re_vfs.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
+	outputPath := cd_vfs.NewInMemoryOutputPathFactory(mock.NewMockFilePool(ctrl), mock.NewMockSymlinkFactory(ctrl), handleAllocator, sort.Sort, clock.SystemClock).
+		StartInitialBuild(path.MustNewComponent("9da951b8cb759233037166e28f7ea186"), nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256), util.DefaultErrorLogger)
+	tracker := outputPath.GetChangeTracker()
+	require.NotNil(t, tracker)
+
+	// A file of another hierarchy, written to through another
+	// pool, that is linked into the output path.
+	otherPool := mock.NewMockFilePool(ctrl)
+	otherPool.EXPECT().NewFile(gomock.Any(), uint64(0)).Return(mock.NewMockFileReadWriter(ctrl), nil)
+	allocator := re_vfs.NewHandleAllocatingFileAllocator(
+		re_vfs.NewPoolBackedFileAllocator(otherPool, util.DefaultErrorLogger, func(re_vfs.AttributesMask, *re_vfs.Attributes) {}, re_vfs.NoNamedAttributesFactory),
+		handleAllocator)
+	leaf, err := allocator.NewFile(pool.ZeroHoleSource, false, 0, re_vfs.ShareMaskWrite)
+	require.NoError(t, err)
+	var attributes re_vfs.Attributes
+	_, s := outputPath.VirtualLink(ctx, path.MustNewComponent("x"), leaf, 0, &attributes)
+	require.Equal(t, re_vfs.StatusOK, s)
+
+	_, _, ok := tracker.StartBuild()
+	require.False(t, ok, "a hard link to a file of another hierarchy is not reported as foreign")
+}
+
+// memoryFilePool is a FilePool backed by byte slices, for driving a
+// real output path through BazelOutputServiceDirectory.
+type memoryFilePool struct{}
+
+func (memoryFilePool) NewFile(holeSource pool.HoleSource, size uint64) (filesystem.FileReadWriter, error) {
+	return &memoryFile{data: make([]byte, size)}, nil
+}
+
+type memoryFile struct {
+	lock sync.Mutex
+	data []byte
+}
+
+func (f *memoryFile) ReadAt(b []byte, off int64) (int, error) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if off >= int64(len(f.data)) {
+		return 0, io.EOF
+	}
+	n := copy(b, f.data[off:])
+	if n < len(b) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (f *memoryFile) WriteAt(b []byte, off int64) (int, error) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if end := off + int64(len(b)); end > int64(len(f.data)) {
+		f.data = append(f.data, make([]byte, end-int64(len(f.data)))...)
+	}
+	return copy(f.data[off:], b), nil
+}
+
+func (f *memoryFile) Truncate(size int64) error {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if size < int64(len(f.data)) {
+		f.data = f.data[:size]
+	} else {
+		f.data = append(f.data, make([]byte, size-int64(len(f.data)))...)
+	}
+	return nil
+}
+
+func (f *memoryFile) GetNextRegionOffset(offset int64, regionType filesystem.RegionType) (int64, error) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if offset >= int64(len(f.data)) {
+		return 0, io.EOF
+	}
+	if regionType == filesystem.Data {
+		return offset, nil
+	}
+	return int64(len(f.data)), nil
+}
+
+func (f *memoryFile) Len() (int64, error) { return int64(len(f.data)), nil }
+func (f *memoryFile) Sync() error         { return nil }
+func (f *memoryFile) Close() error        { return nil }
+
+type outputPathTrackingEnv struct {
+	t       *testing.T
+	ctx     context.Context
+	d       *cd_vfs.BazelOutputServiceDirectory
+	factory *hookOutputPathFactory
+	bin     re_vfs.Directory
+}
+
+func newOutputPathTrackingEnv(t *testing.T) *outputPathTrackingEnv {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	handleAllocator := re_vfs.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
+	symlinkFactory := re_vfs.NewHandleAllocatingSymlinkFactory(
+		re_vfs.NewBaseSymlinkFactory(func(re_vfs.AttributesMask, *re_vfs.Attributes) {}),
+		handleAllocator.New(),
+		path.UNIXFormat,
+	)
+	factory := &hookOutputPathFactory{
+		OutputPathFactory: cd_vfs.NewInMemoryOutputPathFactory(memoryFilePool{}, symlinkFactory, handleAllocator, sort.Sort, clock.SystemClock),
+	}
+	d := cd_vfs.NewBazelOutputServiceDirectory(
+		handleAllocator,
+		factory,
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockBlobAccess(ctrl),
+		mock.NewMockDirectoryFetcher(ctrl),
+		symlinkFactory,
+		/* maximumTreeSizeBytes = */ 10000,
+	)
+	return &outputPathTrackingEnv{t: t, ctx: ctx, d: d, factory: factory}
+}
+
+func (e *outputPathTrackingEnv) startBuild(buildID string) *bazeloutputservice.InitialOutputPathContents {
+	args, err := anypb.New(&bazeloutputservicerev2.StartBuildArgs{
+		DigestFunction: remoteexecution.DigestFunction_SHA256,
+	})
+	require.NoError(e.t, err)
+	response, err := e.d.StartBuild(e.ctx, &bazeloutputservice.StartBuildRequest{
+		OutputBaseId:      "9da951b8cb759233037166e28f7ea186",
+		BuildId:           buildID,
+		Args:              args,
+		OutputPathPrefix:  "/home/bob/bb_clientd/outputs",
+		OutputPathAliases: map[string]string{"/home/bob/.cache/bazel/_bazel_bob/9da951b8cb759233037166e28f7ea186/execroot/myproject/bazel-out": "."},
+	})
+	require.NoError(e.t, err)
+	return response.InitialOutputPathContents
+}
+
+func (e *outputPathTrackingEnv) finalizeBuild(buildID string) {
+	_, err := e.d.FinalizeBuild(e.ctx, &bazeloutputservice.FinalizeBuildRequest{BuildId: buildID, BuildSuccessful: true})
+	require.NoError(e.t, err)
+}
+
+func (e *outputPathTrackingEnv) finalizeFile(buildID, p string) {
+	locator, err := anypb.New(&bazeloutputservicerev2.FileArtifactLocator{})
+	require.NoError(e.t, err)
+	_, err = e.d.FinalizeArtifacts(e.ctx, &bazeloutputservice.FinalizeArtifactsRequest{
+		BuildId:   buildID,
+		Artifacts: []*bazeloutputservice.FinalizeArtifactsRequest_Artifact{{Path: p, Locator: locator}},
+	})
+	require.NoError(e.t, err)
+}
+
+func (e *outputPathTrackingEnv) finalizeTree(buildID, p string) {
+	locator, err := anypb.New(&bazeloutputservicerev2.TreeArtifactLocator{})
+	require.NoError(e.t, err)
+	_, err = e.d.FinalizeArtifacts(e.ctx, &bazeloutputservice.FinalizeArtifactsRequest{
+		BuildId:   buildID,
+		Artifacts: []*bazeloutputservice.FinalizeArtifactsRequest_Artifact{{Path: p, Locator: locator}},
+	})
+	require.NoError(e.t, err)
+}
+
+func (e *outputPathTrackingEnv) mkdir(parent re_vfs.Directory, name string) re_vfs.Directory {
+	var out re_vfs.Attributes
+	child, _, s := parent.VirtualMkdir(e.ctx, path.MustNewComponent(name), &re_vfs.Attributes{}, 0, &out)
+	require.Equal(e.t, re_vfs.StatusOK, s)
+	return child
+}
+
+func (e *outputPathTrackingEnv) symlink(parent re_vfs.Directory, name, target string) {
+	var attributes, out re_vfs.Attributes
+	attributes.SetFileType(filesystem.FileTypeSymlink)
+	attributes.SetSymlinkTarget(path.UNIXFormat.NewParser(target))
+	_, _, s := parent.VirtualMknod(e.ctx, path.MustNewComponent(name), &attributes, 0, &out)
+	require.Equal(e.t, re_vfs.StatusOK, s)
+}
+
+func (e *outputPathTrackingEnv) createFile(parent re_vfs.Directory, name string, contents string) re_vfs.Leaf {
+	var createAttributes, out re_vfs.Attributes
+	createAttributes.SetPermissions(re_vfs.PermissionsRead | re_vfs.PermissionsWrite)
+	leaf, _, _, s := parent.VirtualOpenChild(e.ctx, path.MustNewComponent(name), re_vfs.ShareMaskWrite, &createAttributes, nil, 0, &out)
+	require.Equal(e.t, re_vfs.StatusOK, s)
+	e.write(leaf, contents)
+	leaf.VirtualClose(re_vfs.ShareMaskWrite)
+	return leaf
+}
+
+func (e *outputPathTrackingEnv) write(leaf re_vfs.Leaf, contents string) {
+	_, s := leaf.VirtualWrite(e.ctx, []byte(contents), 0)
+	require.Equal(e.t, re_vfs.StatusOK, s)
+}
+
+func (e *outputPathTrackingEnv) setup() {
+	require.Nil(e.t, e.startBuild("build0"))
+	e.bin = e.mkdir(e.factory.path, "bin")
+	e.finalizeBuild("build0")
+}
+
+// Bazel stores the targets of the symbolic links that actions declare
+// with ctx.actions.declare_symlink(), but doesn't finalize them. A
+// directory that holds only such symbolic links (e.g. a rules_js
+// node_modules/ layout) is thus never finalized, but moving it during a
+// later build still counts, as the symbolic links are no longer at
+// their paths.
+func TestBazelOutputServiceDirectoryTrackingMovedUnfinalizedDirectoryWithDeclaredSymlink(t *testing.T) {
+	e := newOutputPathTrackingEnv(t)
+	e.setup()
+
+	require.NotNil(t, e.startBuild("build1"))
+	links := e.mkdir(e.bin, "links")
+	e.symlink(links, "dep", "../dep-1.0")
+	e.createFile(e.bin, "out", "hello")
+	e.finalizeFile("build1", "bin/out")
+	e.finalizeBuild("build1")
+
+	// During build2, something other than Bazel moves the
+	// directory. bin/links/dep no longer exists.
+	require.NotNil(t, e.startBuild("build2"))
+	_, _, s := e.bin.VirtualRename(e.ctx, path.MustNewComponent("links"), e.bin, path.MustNewComponent("links.old"))
+	require.Equal(t, re_vfs.StatusOK, s)
+	e.finalizeBuild("build2")
+
+	require.Nil(t, e.startBuild("build3"), "bin/links/dep, whose target Bazel stored in build1, is gone")
+}
+
+// Bazel finalizes a tree's files individually, then the tree as a
+// whole. The tree's symbolic links aren't finalized individually, but
+// removing one after the tree was finalized still counts.
+func TestBazelOutputServiceDirectoryTrackingSymlinkRemovedFromFinalizedTree(t *testing.T) {
+	e := newOutputPathTrackingEnv(t)
+	e.setup()
+
+	require.NotNil(t, e.startBuild("build1"))
+	tree := e.mkdir(e.bin, "tree")
+	e.createFile(tree, "a", "hello")
+	e.symlink(tree, "link", "a")
+	e.finalizeFile("build1", "bin/tree/a")
+	e.finalizeTree("build1", "bin/tree")
+	_, s := tree.VirtualRemove(e.ctx, path.MustNewComponent("link"), false, true)
+	require.Equal(t, re_vfs.StatusOK, s)
+	e.finalizeBuild("build1")
+
+	require.Nil(t, e.startBuild("build2"), "bin/tree/link, part of the finalized tree, is gone")
+}
+
+// The same holds for a file that is added to a finalized tree
+// afterwards, which Bazel's metadata of the tree doesn't list.
+func TestBazelOutputServiceDirectoryTrackingFileAddedToFinalizedTree(t *testing.T) {
+	e := newOutputPathTrackingEnv(t)
+	e.setup()
+
+	require.NotNil(t, e.startBuild("build1"))
+	tree := e.mkdir(e.bin, "tree")
+	e.createFile(tree, "a", "hello")
+	e.finalizeFile("build1", "bin/tree/a")
+	e.finalizeTree("build1", "bin/tree")
+	e.createFile(tree, "extra", "surprise")
+	e.finalizeBuild("build1")
+
+	require.Nil(t, e.startBuild("build2"), "bin/tree/extra isn't part of the tree Bazel finalized")
+}
+
+// With nothing changed, the output path is reported as unchanged.
+func TestBazelOutputServiceDirectoryTrackingControlUnchanged(t *testing.T) {
+	e := newOutputPathTrackingEnv(t)
+	e.setup()
+
+	require.NotNil(t, e.startBuild("build1"))
+	e.createFile(e.bin, "out", "hello")
+	e.finalizeFile("build1", "bin/out")
+	e.finalizeBuild("build1")
+	require.NotNil(t, e.startBuild("build2"), "control: nothing changed")
+}
+
+// Bazel's metadata of an output that is a symbolic link is that of the
+// file it resolves to, which may be a file the action created but
+// didn't declare. That file is finalized along with the symbolic link,
+// so that replacing it during a later build counts.
+func TestBazelOutputServiceDirectoryTrackingFinalizedSymlinkToUnfinalizedFile(t *testing.T) {
+	e := newOutputPathTrackingEnv(t)
+	e.setup()
+
+	require.NotNil(t, e.startBuild("build1"))
+	e.createFile(e.bin, "libfoo.so.1", "version 1")
+	e.symlink(e.bin, "libfoo.so", "libfoo.so.1")
+	e.finalizeFile("build1", "bin/libfoo.so")
+	e.finalizeBuild("build1")
+
+	require.NotNil(t, e.startBuild("build2"))
+	_, s := e.bin.VirtualRemove(e.ctx, path.MustNewComponent("libfoo.so.1"), false, true)
+	require.Equal(t, re_vfs.StatusOK, s)
+	e.createFile(e.bin, "libfoo.so.1", "version 2")
+	e.finalizeBuild("build2")
+
+	require.Nil(t, e.startBuild("build3"), "bin/libfoo.so now resolves to other contents than Bazel finalized")
+}
+
+// FinalizeArtifacts() looks up the path, then reports it to the
+// tracker. If a directory along the path that the build created is
+// moved in between, nothing is at the path Bazel finalized any more,
+// even though the file is still in the directory that was looked up.
+// The interleaving is replayed by calling the tracker the way
+// FinalizeArtifacts() does.
+func TestBazelOutputServiceDirectoryTrackingAncestorMovedBetweenLookupAndFinalized(t *testing.T) {
+	ctx := context.Background()
+	handleAllocator := re_vfs.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
+	symlinkFactory := re_vfs.NewHandleAllocatingSymlinkFactory(
+		re_vfs.NewBaseSymlinkFactory(func(re_vfs.AttributesMask, *re_vfs.Attributes) {}),
+		handleAllocator.New(),
+		path.UNIXFormat,
+	)
+	outputPath := cd_vfs.NewInMemoryOutputPathFactory(memoryFilePool{}, symlinkFactory, handleAllocator, sort.Sort, clock.SystemClock).
+		StartInitialBuild(path.MustNewComponent("9da951b8cb759233037166e28f7ea186"), nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256), util.DefaultErrorLogger)
+	tracker := outputPath.GetChangeTracker()
+	e := &outputPathTrackingEnv{t: t, ctx: ctx}
+
+	generation, _, _ := tracker.StartBuild()
+	binDirectory := e.mkdir(outputPath, "bin")
+	x := e.mkdir(binDirectory, "x")
+	e.createFile(x, "name", "hello")
+
+	// FinalizeArtifacts("bin/x/name") looks the path up.
+	bin, ok := mustLookupDirectory(t, outputPath, "bin")
+	require.True(t, ok)
+	xLooked, ok := mustLookupDirectory(t, bin, "x")
+	require.True(t, ok)
+	child, err := xLooked.LookupChild(path.MustNewComponent("name"))
+	require.NoError(t, err)
+	_, leaf := child.GetPair()
+
+	// Meanwhile, bin/x is moved away and recreated empty.
+	_, _, s := binDirectory.VirtualRename(ctx, path.MustNewComponent("x"), binDirectory, path.MustNewComponent("x.old"))
+	require.Equal(t, re_vfs.StatusOK, s)
+	e.mkdir(binDirectory, "x")
+
+	// FinalizeArtifacts() then reports what it looked up.
+	directories := []re_vfs.PrepopulatedDirectory{outputPath, bin, xLooked}
+	tracker.Finalized(generation, directories, components("bin", "x", "name"), leaf)
+	tracker.CheckStillAtPath(generation, directories, components("bin", "x", "name"), re_vfs.PrepopulatedDirectoryChild{}.FromLeaf(leaf))
+	accounted, _ := tracker.FinishBuild(generation, true)
+	require.False(t, accounted, "bin/x/name, which Bazel finalized, doesn't exist")
+}
+
+func mustLookupDirectory(t *testing.T, parent re_vfs.PrepopulatedDirectory, name string) (re_vfs.PrepopulatedDirectory, bool) {
+	child, err := parent.LookupChild(path.MustNewComponent(name))
+	require.NoError(t, err)
+	directory, _ := child.GetPair()
+	return directory, directory != nil
+}
+
+// Bazel creates symbolic links with absolute targets in its execution
+// root, which the output path aliases resolve. Targets outside the
+// output path aren't tracked.
+func TestBazelOutputServiceDirectoryTrackingAbsoluteSymlinkTargets(t *testing.T) {
+	e := newOutputPathTrackingEnv(t)
+	e.setup()
+
+	require.NotNil(t, e.startBuild("build1"))
+	e.createFile(e.bin, "libfoo.so.1", "version 1")
+	e.symlink(e.bin, "libfoo.so", "/home/bob/.cache/bazel/_bazel_bob/9da951b8cb759233037166e28f7ea186/execroot/myproject/bazel-out/bin/libfoo.so.1")
+	e.symlink(e.bin, "system", "/usr/lib/libc.so")
+	e.finalizeFile("build1", "bin/libfoo.so")
+	e.finalizeFile("build1", "bin/system")
+	e.finalizeBuild("build1")
+
+	require.NotNil(t, e.startBuild("build2"))
+	e.finalizeBuild("build2")
+	require.NotNil(t, e.startBuild("build3"), "nothing changed")
+
+	_, s := e.bin.VirtualRemove(e.ctx, path.MustNewComponent("libfoo.so.1"), false, true)
+	require.Equal(t, re_vfs.StatusOK, s)
+	e.createFile(e.bin, "libfoo.so.1", "version 2")
+	e.finalizeBuild("build3")
+
+	require.Nil(t, e.startBuild("build4"), "bin/libfoo.so now resolves to other contents than Bazel finalized")
 }

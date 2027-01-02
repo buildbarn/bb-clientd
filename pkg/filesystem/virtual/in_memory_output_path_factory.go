@@ -32,11 +32,13 @@ func NewInMemoryOutputPathFactory(filePool pool.FilePool, symlinkFactory virtual
 }
 
 func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Component, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
+	tracker := NewOutputPathChangeTracker()
+	filePool := tracker.NewFilePool(opf.filePool)
 	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
 	namedAttributesFactory := virtual.NewInMemoryNamedAttributesFactory(
 		virtual.NewHandleAllocatingFileAllocator(
 			virtual.NewPoolBackedFileAllocator(
-				opf.filePool,
+				filePool,
 				errorLogger,
 				defaultAttributesSetter,
 				virtual.InNamedAttributeDirectoryNamedAttributesFactory,
@@ -48,27 +50,35 @@ func (opf *inMemoryOutputPathFactory) StartInitialBuild(outputBaseID path.Compon
 		opf.handleAllocator,
 		opf.clock,
 	)
-	return inMemoryOutputPath{
-		PrepopulatedDirectory: virtual.NewInMemoryPrepopulatedDirectory(
-			virtual.NewHandleAllocatingFileAllocator(
-				virtual.NewPoolBackedFileAllocator(
-					opf.filePool,
-					errorLogger,
-					defaultAttributesSetter,
-					namedAttributesFactory,
-				),
-				opf.handleAllocator,
+	directory := virtual.NewInMemoryPrepopulatedDirectory(
+		virtual.NewHandleAllocatingFileAllocator(
+			virtual.NewPoolBackedFileAllocator(
+				filePool,
+				errorLogger,
+				defaultAttributesSetter,
+				namedAttributesFactory,
 			),
-			opf.symlinkFactory,
-			errorLogger,
 			opf.handleAllocator,
-			opf.initialContentsSorter,
-			/* hiddenFilesMatcher = */ func(string) bool { return false },
-			opf.clock,
-			virtual.CaseSensitiveComponentNormalizer,
-			defaultAttributesSetter,
-			namedAttributesFactory,
 		),
+		opf.symlinkFactory,
+		errorLogger,
+		opf.handleAllocator,
+		opf.initialContentsSorter,
+		/* hiddenFilesMatcher = */ func(string) bool { return false },
+		opf.clock,
+		virtual.CaseSensitiveComponentNormalizer,
+		defaultAttributesSetter,
+		namedAttributesFactory,
+	)
+	if d, ok := directory.(virtual.ChangeObservingDirectory); ok {
+		d.SetChangeObserver(tracker)
+		tracker.SetRootDirectory(directory)
+	} else {
+		tracker = nil
+	}
+	return inMemoryOutputPath{
+		PrepopulatedDirectory: directory,
+		tracker:               tracker,
 	}
 }
 
@@ -79,6 +89,11 @@ func (opf *inMemoryOutputPathFactory) Clean(outputBaseID path.Component) error {
 
 type inMemoryOutputPath struct {
 	virtual.PrepopulatedDirectory
+	tracker *OutputPathChangeTracker
 }
 
 func (op inMemoryOutputPath) FinalizeBuild(ctx context.Context, digestFunction digest.Function) {}
+
+func (op inMemoryOutputPath) GetChangeTracker() *OutputPathChangeTracker {
+	return op.tracker
+}

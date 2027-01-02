@@ -24,8 +24,8 @@ git_override(
 
 git_override(
     module_name = "com_github_buildbarn_bb_remote_execution",
-    commit = "236bcd95eb8fd2136807f8f6b47093639311a9f1",
-    remote = "https://github.com/buildbarn/bb-remote-execution.git",
+    commit = "06967fd42c3a3fa95e38c6ccc6fe8a9fc5241604",
+    remote = "https://github.com/anovogradec-happening/bb-remote-execution.git",
 )
 
 git_override(
