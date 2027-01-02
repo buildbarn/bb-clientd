@@ -44,6 +44,7 @@ func TestLocalFileUploadingOutputPathFactory(t *testing.T) {
 	baseOutputPath := mock.NewMockOutputPath(ctrl)
 	baseOutputPathFactory.EXPECT().StartInitialBuild(
 		outputBaseID,
+		gomock.Any(),
 		casFileFactory,
 		digestFunction,
 		fileErrorLogger,
@@ -51,6 +52,7 @@ func TestLocalFileUploadingOutputPathFactory(t *testing.T) {
 
 	outputPath := outputPathFactory.StartInitialBuild(
 		outputBaseID,
+		re_vfs.LookupRootDirectoryParent,
 		casFileFactory,
 		digestFunction,
 		fileErrorLogger,

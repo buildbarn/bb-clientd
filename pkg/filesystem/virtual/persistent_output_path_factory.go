@@ -117,8 +117,8 @@ func (sr *stateRestorer) restoreDirectoryRecursive(reader outputpathpersistency.
 	return nil
 }
 
-func (opf *persistentOutputPathFactory) StartInitialBuild(outputBaseID path.Component, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
-	d := opf.base.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, errorLogger)
+func (opf *persistentOutputPathFactory) StartInitialBuild(outputBaseID path.Component, lookupParent virtual.ParentLookupFunc, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath {
+	d := opf.base.StartInitialBuild(outputBaseID, lookupParent, casFileFactory, digestFunction, errorLogger)
 
 	var initialCreationTime *timestamppb.Timestamp
 	if reader, rootDirectory, err := opf.store.Read(outputBaseID); err != nil {

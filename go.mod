@@ -11,8 +11,8 @@ replace cel.dev/expr => cel.dev/expr v0.25.3
 require (
 	github.com/bazelbuild/buildtools v0.0.0-20260904073137-eaa4d125b423
 	github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530
-	github.com/buildbarn/bb-remote-execution v0.0.0-20261216200635-6fc22e739b04
-	github.com/buildbarn/bb-storage v0.0.0-20261222073124-429795059de7
+	github.com/buildbarn/bb-remote-execution v0.0.0-20270102110122-539cba388901
+	github.com/buildbarn/bb-storage v0.0.0-20261230204741-ec2d2c4e8b68
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/mock v0.6.0
 	golang.org/x/lint v0.0.0-20241112194109-818c5a804067
@@ -78,8 +78,8 @@ require (
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
 	github.com/gorilla/mux v1.8.1 // indirect
-	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0 // indirect
-	github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0 // indirect
+	github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus v1.1.2-0.20261223050629-78406d91ec48 // indirect
+	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.5-0.20261224022737-423b6cff21b3 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/hanwen/go-fuse/v2 v2.12.1 // indirect
 	github.com/jhump/protoreflect/v2 v2.0.1 // indirect
