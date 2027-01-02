@@ -78,6 +78,10 @@ func (d *digestParsingDirectory) VirtualLookup(ctx context.Context, name path.Co
 	return child, s
 }
 
+func (digestParsingDirectory) VirtualLookupParent() (virtual.Directory, path.Component, virtual.Status) {
+	return virtual.LookupUnknownParent()
+}
+
 func (d *digestParsingDirectory) VirtualOpenChild(ctx context.Context, name path.Component, shareAccess virtual.ShareMask, createAttributes *virtual.Attributes, existingOptions *virtual.OpenExistingOptions, requested virtual.AttributesMask, openedFileAttributes *virtual.Attributes) (virtual.Leaf, virtual.AttributesMask, virtual.ChangeInfo, virtual.Status) {
 	digest, ok := d.parseFilename(name)
 	if !ok {

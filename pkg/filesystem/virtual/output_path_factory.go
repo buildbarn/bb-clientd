@@ -27,8 +27,9 @@ type OutputPath interface {
 type OutputPathFactory interface {
 	// StartInitialBuild() is called when a build is started that
 	// uses an output base ID that hasn't been observed before, or
-	// was cleaned previously.
-	StartInitialBuild(outputBaseID path.Component, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath
+	// was cleaned previously. The provided callback is used by the
+	// output path to obtain the directory in which it is stored.
+	StartInitialBuild(outputBaseID path.Component, lookupParent virtual.ParentLookupFunc, casFileFactory virtual.CASFileFactory, digestFunction digest.Function, errorLogger util.ErrorLogger) OutputPath
 
 	// Clean() is called when the BazelOutputServiceDirectory
 	// service is instructed to clean an output path that is not yet

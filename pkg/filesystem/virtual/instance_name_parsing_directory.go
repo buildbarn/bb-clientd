@@ -106,6 +106,10 @@ func (d *instanceNameParsingDirectory) VirtualLookup(ctx context.Context, name p
 	return virtual.DirectoryChild{}.FromDirectory(child), virtual.StatusOK
 }
 
+func (instanceNameParsingDirectory) VirtualLookupParent() (virtual.Directory, path.Component, virtual.Status) {
+	return virtual.LookupUnknownParent()
+}
+
 func (d *instanceNameParsingDirectory) VirtualOpenChild(ctx context.Context, name path.Component, shareAccess virtual.ShareMask, createAttributes *virtual.Attributes, existingOptions *virtual.OpenExistingOptions, requested virtual.AttributesMask, openedFileAttributes *virtual.Attributes) (virtual.Leaf, virtual.AttributesMask, virtual.ChangeInfo, virtual.Status) {
 	// This directory type resolves all names, and all children are
 	// directories. This means that this should always fail with

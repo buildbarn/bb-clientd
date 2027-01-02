@@ -38,13 +38,13 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		outputBaseID := path.MustNewComponent("1603ee70687380f12cc8e7417a83f581")
 		casFileFactory := mock.NewMockCASFileFactory(ctrl)
 		fileErrorLogger := mock.NewMockErrorLogger(ctrl)
-		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger).
+		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, gomock.Any(), casFileFactory, digestFunction, fileErrorLogger).
 			Return(baseOutputPath)
 		store.EXPECT().Read(outputBaseID).Return(nil, nil, status.Error(codes.NotFound, "No data found"))
 		globalErrorLogger.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.NotFound, "Failed to open state file for output path \"1603ee70687380f12cc8e7417a83f581\": No data found")))
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger)
+		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, re_vfs.LookupRootDirectoryParent, casFileFactory, digestFunction, fileErrorLogger)
 		require.NotNil(t, outputPath)
 	})
 
@@ -55,7 +55,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		outputBaseID := path.MustNewComponent("d0657f2e9484212cb081e8cd6d73e998")
 		casFileFactory := mock.NewMockCASFileFactory(ctrl)
 		fileErrorLogger := mock.NewMockErrorLogger(ctrl)
-		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger).
+		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, gomock.Any(), casFileFactory, digestFunction, fileErrorLogger).
 			Return(baseOutputPath)
 		reader := mock.NewMockOutputPathPersistencyReadCloser(ctrl)
 		store.EXPECT().Read(outputBaseID).Return(reader, &outputpathpersistency.RootDirectory{}, nil)
@@ -63,7 +63,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		globalErrorLogger.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.InvalidArgument, "State file for output path \"d0657f2e9484212cb081e8cd6d73e998\" does not contain a root directory")))
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger)
+		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, re_vfs.LookupRootDirectoryParent, casFileFactory, digestFunction, fileErrorLogger)
 		require.NotNil(t, outputPath)
 	})
 
@@ -75,7 +75,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		outputBaseID := path.MustNewComponent("0226bea917a1c8c9c2ad4f7d4229de01")
 		casFileFactory := mock.NewMockCASFileFactory(ctrl)
 		fileErrorLogger := mock.NewMockErrorLogger(ctrl)
-		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger).
+		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, gomock.Any(), casFileFactory, digestFunction, fileErrorLogger).
 			Return(baseOutputPath)
 		reader := mock.NewMockOutputPathPersistencyReadCloser(ctrl)
 		store.EXPECT().Read(outputBaseID).Return(reader, &outputpathpersistency.RootDirectory{
@@ -95,7 +95,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		globalErrorLogger.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.InvalidArgument, "Failed to restore state file for output path \"0226bea917a1c8c9c2ad4f7d4229de01\": Directory \"hello/world\" inside directory \".\" has an invalid name")))
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger)
+		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, re_vfs.LookupRootDirectoryParent, casFileFactory, digestFunction, fileErrorLogger)
 		require.NotNil(t, outputPath)
 	})
 
@@ -106,7 +106,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		outputBaseID := path.MustNewComponent("054f6c2d674d23e67e011b1bb1ba7a5e")
 		casFileFactory := mock.NewMockCASFileFactory(ctrl)
 		fileErrorLogger := mock.NewMockErrorLogger(ctrl)
-		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger).
+		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, gomock.Any(), casFileFactory, digestFunction, fileErrorLogger).
 			Return(baseOutputPath)
 		reader := mock.NewMockOutputPathPersistencyReadCloser(ctrl)
 		store.EXPECT().Read(outputBaseID).Return(reader, &outputpathpersistency.RootDirectory{
@@ -131,7 +131,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		globalErrorLogger.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.Internal, "Failed to restore state file for output path \"054f6c2d674d23e67e011b1bb1ba7a5e\": Failed to load directory \"hello\": Disk I/O failure")))
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger)
+		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, re_vfs.LookupRootDirectoryParent, casFileFactory, digestFunction, fileErrorLogger)
 		require.NotNil(t, outputPath)
 	})
 
@@ -144,7 +144,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		outputBaseID := path.MustNewComponent("0226bea917a1c8c9c2ad4f7d4229de01")
 		casFileFactory := mock.NewMockCASFileFactory(ctrl)
 		fileErrorLogger := mock.NewMockErrorLogger(ctrl)
-		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger).
+		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, gomock.Any(), casFileFactory, digestFunction, fileErrorLogger).
 			Return(baseOutputPath)
 		reader := mock.NewMockOutputPathPersistencyReadCloser(ctrl)
 		store.EXPECT().Read(outputBaseID).Return(reader, &outputpathpersistency.RootDirectory{
@@ -178,7 +178,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		globalErrorLogger.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.InvalidArgument, "Failed to restore state file for output path \"0226bea917a1c8c9c2ad4f7d4229de01\": Failed to obtain digest for file \"file2\": Hash has length 20, while 64 characters were expected")))
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger)
+		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, re_vfs.LookupRootDirectoryParent, casFileFactory, digestFunction, fileErrorLogger)
 		require.NotNil(t, outputPath)
 	})
 
@@ -187,7 +187,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		outputBaseID := path.MustNewComponent("0226bea917a1c8c9c2ad4f7d4229de01")
 		casFileFactory := mock.NewMockCASFileFactory(ctrl)
 		fileErrorLogger := mock.NewMockErrorLogger(ctrl)
-		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger).
+		baseOutputPathFactory.EXPECT().StartInitialBuild(outputBaseID, gomock.Any(), casFileFactory, digestFunction, fileErrorLogger).
 			Return(baseOutputPath)
 		reader := mock.NewMockOutputPathPersistencyReadCloser(ctrl)
 		store.EXPECT().Read(outputBaseID).Return(reader, &outputpathpersistency.RootDirectory{
@@ -239,7 +239,7 @@ func TestPersistentOutputPathFactoryStartInitialBuild(t *testing.T) {
 		reader.EXPECT().Close()
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, casFileFactory, digestFunction, fileErrorLogger)
+		outputPath := outputPathFactory.StartInitialBuild(outputBaseID, re_vfs.LookupRootDirectoryParent, casFileFactory, digestFunction, fileErrorLogger)
 		require.NotNil(t, outputPath)
 	})
 

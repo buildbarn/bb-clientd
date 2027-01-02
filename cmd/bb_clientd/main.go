@@ -168,9 +168,7 @@ func main() {
 		mount, rootHandleAllocator, err := virtual_configuration.NewMountFromConfiguration(
 			configuration.Mount,
 			"bb_clientd",
-			/* rootDirectory = */ virtual_configuration.LongAttributeCaching,
-			/* childDirectories = */ virtual_configuration.NoAttributeCaching,
-			/* leaves = */ virtual_configuration.LongAttributeCaching,
+			/* leavesAttributeCaching = */ true,
 			/* caseSensitive = */ true,
 		)
 		if err != nil {
@@ -253,6 +251,7 @@ func main() {
 				blobsDirectoryContents[path.MustNewComponent(strings.ToLower(digestFunctionValue.String()))] = re_vfs.DirectoryChild{}.FromDirectory(
 					allocateHandle().AsStatelessDirectory(re_vfs.NewStaticDirectory(
 						re_vfs.CaseSensitiveComponentNormalizer,
+						re_vfs.LookupUnknownParent,
 						map[path.Component]re_vfs.DirectoryChild{
 							path.MustNewComponent("command"): re_vfs.DirectoryChild{}.FromDirectory(
 								allocateHandle().AsStatelessDirectory(cd_vfs.NewDigestParsingDirectory(
@@ -299,7 +298,7 @@ func main() {
 					)),
 				)
 			}
-			return allocateHandle().AsStatelessDirectory(re_vfs.NewStaticDirectory(re_vfs.CaseSensitiveComponentNormalizer, blobsDirectoryContents))
+			return allocateHandle().AsStatelessDirectory(re_vfs.NewStaticDirectory(re_vfs.CaseSensitiveComponentNormalizer, re_vfs.LookupUnknownParent, blobsDirectoryContents))
 		}
 
 		// Implementation of the Bazel Output Service. The Bazel
@@ -362,8 +361,13 @@ func main() {
 			)
 		}
 
+		var rootDirectory re_vfs.Directory
+		outputsDirectoryName := path.MustNewComponent("outputs")
 		outputsDirectory := cd_vfs.NewBazelOutputServiceDirectory(
 			rootHandleAllocator,
+			func() (re_vfs.Directory, path.Component, re_vfs.Status) {
+				return rootDirectory, outputsDirectoryName, re_vfs.StatusOK
+			},
 			outputPathFactory,
 			casInfo.ChunkStorage,
 			casInfo.ChunkMappingStorage,
@@ -383,7 +387,7 @@ func main() {
 		namedAttributesFactory := re_vfs.NewInMemoryNamedAttributesFactory(
 			re_vfs.NewHandleAllocatingFileAllocator(
 				re_vfs.NewPoolBackedFileAllocator(
-					filePool,
+					pool.InMemoryFilePool,
 					util.DefaultErrorLogger,
 					defaultAttributesSetter,
 					re_vfs.InNamedAttributeDirectoryNamedAttributesFactory,
@@ -395,8 +399,10 @@ func main() {
 			rootHandleAllocator,
 			clock.SystemClock,
 		)
-		rootDirectory := rootHandleAllocator.New().AsStatelessDirectory(re_vfs.NewStaticDirectory(
+		scratchDirectoryName := path.MustNewComponent("scratch")
+		rootDirectory = rootHandleAllocator.New().AsStatelessDirectory(re_vfs.NewStaticDirectory(
 			re_vfs.CaseSensitiveComponentNormalizer,
+			re_vfs.LookupRootDirectoryParent,
 			map[path.Component]re_vfs.DirectoryChild{
 				path.MustNewComponent("cas"): re_vfs.DirectoryChild{}.FromDirectory(
 					cd_vfs.NewInstanceNameParsingDirectory(
@@ -406,8 +412,8 @@ func main() {
 						},
 					),
 				),
-				path.MustNewComponent("outputs"): re_vfs.DirectoryChild{}.FromDirectory(outputsDirectory),
-				path.MustNewComponent("scratch"): re_vfs.DirectoryChild{}.FromDirectory(
+				outputsDirectoryName: re_vfs.DirectoryChild{}.FromDirectory(outputsDirectory),
+				scratchDirectoryName: re_vfs.DirectoryChild{}.FromDirectory(
 					re_vfs.NewInMemoryPrepopulatedDirectory(
 						re_vfs.NewHandleAllocatingFileAllocator(
 							re_vfs.NewPoolBackedFileAllocator(
@@ -425,6 +431,9 @@ func main() {
 						/* hiddenFilesMatcher = */ func(string) bool { return false },
 						clock.SystemClock,
 						re_vfs.CaseSensitiveComponentNormalizer,
+						func() (re_vfs.Directory, path.Component, re_vfs.Status) {
+							return rootDirectory, scratchDirectoryName, re_vfs.StatusOK
+						},
 						defaultAttributesSetter,
 						namedAttributesFactory,
 					),

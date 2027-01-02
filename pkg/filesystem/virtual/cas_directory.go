@@ -161,6 +161,10 @@ func (d *casDirectory) VirtualLookup(ctx context.Context, name path.Component, r
 	return virtual.DirectoryChild{}, virtual.StatusErrNoEnt
 }
 
+func (casDirectory) VirtualLookupParent() (virtual.Directory, path.Component, virtual.Status) {
+	return virtual.LookupUnknownParent()
+}
+
 func (d *casDirectory) VirtualOpenChild(ctx context.Context, name path.Component, shareAccess virtual.ShareMask, createAttributes *virtual.Attributes, existingOptions *virtual.OpenExistingOptions, requested virtual.AttributesMask, openedFileAttributes *virtual.Attributes) (virtual.Leaf, virtual.AttributesMask, virtual.ChangeInfo, virtual.Status) {
 	directory, s := d.directoryContext.GetDirectoryContents()
 	if s != virtual.StatusOK {
